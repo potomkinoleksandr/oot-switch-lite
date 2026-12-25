@@ -15,7 +15,7 @@ static bool option_has_effect(const O2nGameInfo *gi, uint32_t k)
     if (gi->max_aniso_opt[k] || (gi->scene_fxaa && gi->scene_fxaa_opt == k + 1) ||
         gi->l2_wait_opt[k] || gi->fog_light_half_opt[k] || gi->wind_opt[k] ||
         gi->flow_keep_opt[k] || gi->mist_keep_opt[k] || gi->ripple_steps_opt[k] ||
-        gi->memory_pack_rest_opt[k]) {
+        gi->memory_pack_rest_opt[k] || gi->memory_pack_card_first_opt[k]) {
         return true;
     }
     for (uint32_t i = 0; i < gi->barrier_l2_opts; i++) {

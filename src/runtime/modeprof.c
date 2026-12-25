@@ -12,6 +12,7 @@
 #include "o2n/ipc.h"
 #include "o2n/log.h"
 #include "o2n/modeplan.h"
+#include "o2n/packcard.h"
 #include "o2n/reclaim.h"
 #include "o2n/upscale.h"
 #include "o2n/util.h"
@@ -293,6 +294,9 @@ void o2n_modeprof_poll(void)
     }
     if (ll.pack_rest_mib != lc.pack_rest_mib) {
         o2n_reclaim_set_rest(ll.pack_rest_mib);
+    }
+    if (ll.card_first != lc.card_first) {
+        o2n_packcard_set_first(ll.card_first);
     }
     if (ll.wind != lc.wind) {
         o2n_nvn_set_wind(gi->wind_set, ll.wind);

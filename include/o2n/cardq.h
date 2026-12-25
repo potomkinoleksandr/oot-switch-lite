@@ -43,6 +43,19 @@ enum { O2N_CARDQ_PACK, O2N_CARDQ_SHADER, O2N_CARDQ_ROMFS, O2N_CARDQ_KINDS };
 #define O2N_CARDQ_STEP_NS 1000000ull
 #define O2N_CARDQ_PAUSE_NS 25000000ull
 #define O2N_CARDQ_RUN_PAUSE_NS 75000000ull
+/* memory_pack_card_first (after 1b454fc of the Ounce2NX forks): the first piece
+   of a run waits too, and the log's and the lists' writes and fsyncs, in pieces
+   of FIRST_PIECE at most. While a read is in flight they wait up to HOLD; with
+   none in flight until no read began or ended for QUIET, so a burst of reads
+   goes first, up to PAUSE. All waits of one run together: FIRST_RUN at most, or
+   URGENT_RUN while a thread waits for the memory the write makes room for, and
+   then for no quiet gap (the original let each piece wait that long). */
+#define O2N_CARDQ_FIRST_PIECE (128u << 10)
+#define O2N_CARDQ_FIRST_FILE_PIECE (64u << 10)
+#define O2N_CARDQ_QUIET_NS 2000000ull
+#define O2N_CARDQ_HOLD_NS 100000000ull
+#define O2N_CARDQ_FIRST_RUN_NS 150000000ull
+#define O2N_CARDQ_URGENT_RUN_NS 20000000ull
 
 /* Where a read stood against the runtime's SD writes when it began (the bits
    o2n_cardq_begin gives): a store piece in flight, a write of the runtime's own
@@ -86,14 +99,20 @@ typedef struct {
        longest since the SD status line last took it. */
     uint64_t near_reads[O2N_CARDQ_NEARS], near_ticks[O2N_CARDQ_NEARS];
     uint64_t near_max[O2N_CARDQ_NEARS];
+    /* When a read last began or ended (ticks, 0: none yet). */
+    uint64_t read_last;
+    /* Waits of the log's and the lists' writes (memory_pack_card_first). */
+    uint64_t file_pauses, file_pause_ticks;
 } O2nCardQ;
 
 /* The run's counters (src/runtime/packcard_io.c). */
 extern O2nCardQ g_o2n_cardq;
 
 /* A read begins at tick now: O2N_CARDQ_IN_STORE and the other bits above. */
+static inline void o2n_cardq_max(uint64_t *m, uint64_t v);
 static inline uint32_t o2n_cardq_begin(O2nCardQ *q, uint64_t now)
 {
+    o2n_cardq_max(&q->read_last, now);
     __atomic_add_fetch(&q->readers, 1u, __ATOMIC_ACQ_REL);
     uint32_t b = __atomic_load_n(&q->writing, __ATOMIC_ACQUIRE) ? O2N_CARDQ_IN_STORE : 0u;
     b |= __atomic_load_n(&q->file_writing, __ATOMIC_ACQUIRE) ? O2N_CARDQ_IN_FILE : 0u;
@@ -173,6 +192,34 @@ static inline uint64_t o2n_cardq_pause(uint32_t readers, bool urgent, uint64_t p
         return 0;
     }
     return O2N_CARDQ_STEP_NS;
+}
+
+/* The same for a read from tick t0 to t1: read_last moves before the read leaves
+   the readers, so a writer that sees no reader sees when the last one ended. */
+static inline void o2n_cardq_end_at(O2nCardQ *q, uint32_t kind, uint32_t behind, uint64_t t0,
+                                    uint64_t t1)
+{
+    o2n_cardq_max(&q->read_last, t1);
+    o2n_cardq_end(q, kind, behind, t1 - t0);
+}
+
+/* o2n_cardq_pause with memory_pack_card_first, before every piece: idle_ns is
+   the time since a read last began or ended, run_ns all of the run's waits, this
+   one included. */
+static inline uint64_t o2n_cardq_pause_first(uint32_t readers, uint64_t idle_ns, bool urgent,
+                                             uint64_t paused_ns, uint64_t run_ns)
+{
+    if (run_ns >= (urgent ? O2N_CARDQ_URGENT_RUN_NS : O2N_CARDQ_FIRST_RUN_NS)) {
+        return 0;
+    }
+    if (readers) {
+        return paused_ns < O2N_CARDQ_HOLD_NS ? O2N_CARDQ_STEP_NS : 0;
+    }
+    if (urgent || idle_ns >= O2N_CARDQ_QUIET_NS || paused_ns >= O2N_CARDQ_PAUSE_NS) {
+        return 0;
+    }
+    const uint64_t left = O2N_CARDQ_QUIET_NS - idle_ns;
+    return left < O2N_CARDQ_STEP_NS ? left : O2N_CARDQ_STEP_NS;
 }
 
 #endif

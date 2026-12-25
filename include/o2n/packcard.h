@@ -67,6 +67,15 @@ void o2n_packcard_hurry(bool on);
    flight, a short time at most (o2n/cardq.h); 0: one write. piece: in bytes. */
 void o2n_packcard_set_piece(uint32_t kib);
 uint32_t o2n_packcard_piece(void);
+/* memory_pack_card_first (o2n/cardq.h): the card's reads go before every write of
+   the runtime's own. Boot, and any thread later. */
+void o2n_packcard_set_first(bool on);
+/* Before a write of the log or a list, or an fsync (supervisor): waits for the
+   card's reads while memory_pack_card_first is on. run_ns: what this batch waited
+   before; the ns it waited now. */
+uint64_t o2n_packcard_room(uint64_t run_ns);
+/* The most bytes such a write takes at once, 0: no limit. */
+uint32_t o2n_packcard_file_piece(void);
 /* The supervisor: while on (a map found no memory, or a thread waits for it),
    the pieces follow each other without waiting for reads. */
 void o2n_packcard_urgent(bool on);

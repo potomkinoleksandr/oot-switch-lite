@@ -477,6 +477,26 @@ int main(int argc, char **argv)
             free(gi);
         }
     }
+    /* memory_pack_card_first: off by default, a plain line, and an option's. */
+    gi = load(dir, "option = rf:on on A\noption = rf:off off B\nmemory_pack_card_first = off\n"
+                   "memory_pack_card_first = @rf:on on\n");
+    {
+        CHECK(!gi->memory_warp_bad_line && !gi->memory_pack_card_first);
+        static O2nConfig rc;
+        o2n_config_defaults(&rc);
+        O2nLightSwitches ls;
+        o2n_light_switches(gi, &rc, &ls);
+        CHECK(ls.card_first);
+        CHECK(o2n_option_live(gi, 0) && o2n_option_live(gi, 1));
+        o2n_config_set_option(&rc, "rf:on", false);
+        o2n_config_set_option(&rc, "rf:off", true);
+        o2n_light_switches(gi, &rc, &ls);
+        CHECK(!ls.card_first);
+    }
+    free(gi);
+    gi = load(dir, "memory_pack_card_first = 1\n");
+    CHECK(gi->memory_warp_bad_line == 1);
+    free(gi);
     /* memory_pack_rest: a plain line, and an option's in its place while on. */
     gi = load(dir, "option = memrest:on on A\noption = memrest:off off B\nmemory_pack_rest = 0\n"
                    "memory_pack_rest = @memrest:on 128\n");

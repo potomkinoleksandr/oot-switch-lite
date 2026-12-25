@@ -120,8 +120,35 @@ static void nears(void)
     CHECK(q.behind[O2N_CARDQ_ROMFS] == 1 && q.behind_max == 60);
 }
 
+/* memory_pack_card_first: the first piece waits too, bursts go first, and the waits end. */
+static void first(void)
+{
+    const uint64_t Q = O2N_CARDQ_QUIET_NS, S = O2N_CARDQ_STEP_NS;
+    CHECK(o2n_cardq_pause_first(0, ~0ull, false, 0, 0) == 0); /* no read yet */
+    CHECK(o2n_cardq_pause_first(0, Q, false, 0, 0) == 0);
+    CHECK(o2n_cardq_pause_first(0, 0, false, 0, 0) == S);
+    CHECK(o2n_cardq_pause_first(0, Q - 5, false, 0, 0) == 5);
+    CHECK(o2n_cardq_pause_first(0, 0, false, O2N_CARDQ_PAUSE_NS, O2N_CARDQ_PAUSE_NS) == 0);
+    CHECK(o2n_cardq_pause_first(1, 0, false, O2N_CARDQ_HOLD_NS - 1, O2N_CARDQ_HOLD_NS - 1) == S);
+    CHECK(o2n_cardq_pause_first(1, 0, false, O2N_CARDQ_HOLD_NS, O2N_CARDQ_HOLD_NS) == 0);
+    CHECK(o2n_cardq_pause_first(1, 0, false, 0, O2N_CARDQ_FIRST_RUN_NS) == 0);
+    /* Urgent: only for a read in flight, 20 ms for all of the run. */
+    CHECK(o2n_cardq_pause_first(0, 0, true, 0, 0) == 0);
+    CHECK(o2n_cardq_pause_first(1, 0, true, 0, O2N_CARDQ_URGENT_RUN_NS - 1) == S);
+    CHECK(o2n_cardq_pause_first(1, 0, true, 0, O2N_CARDQ_URGENT_RUN_NS) == 0);
+    /* The last read's end is seen no later than the readers' count. */
+    O2nCardQ q = {0};
+    const uint32_t b = o2n_cardq_begin(&q, 1000);
+    CHECK(q.read_last == 1000 && q.readers == 1);
+    o2n_cardq_end_at(&q, O2N_CARDQ_PACK, b, 1000, 1500);
+    CHECK(q.read_last == 1500 && !q.readers && q.read_ticks[O2N_CARDQ_PACK] == 500);
+    (void)o2n_cardq_begin(&q, 1400); /* another core's clock: never back */
+    CHECK(q.read_last == 1500);
+}
+
 int main(void)
 {
+    first();
     pieces();
     pauses();
     reads();

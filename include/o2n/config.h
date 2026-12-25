@@ -30,7 +30,7 @@
 #define O2N_PROBE_SLOTS (O2N_PROBE_MAX + 4)
 /* Option sets (game.ini "option" lines): how many, and the longest name and
    label (bytes with the terminator). */
-#define O2N_OPTION_MAX 64
+#define O2N_OPTION_MAX 80
 #define O2N_OPTION_NAME_MAX 16
 #define O2N_OPTION_LABEL_MAX 64
 #define O2N_OPTION_NOTE_MAX 96
@@ -1312,6 +1312,12 @@ typedef struct {
        memory. 0: one write, as before. An invalid line sets
        memory_warp_bad_line. */
     uint32_t memory_pack_card_piece_kib;
+    /* memory_pack_card_first = [@<option>] on|off (off): the SD card's reads go
+       before every write of the runtime's own (o2n/cardq.h). An option's line
+       holds in place of the plain one while it is on; an invalid one sets
+       memory_warp_bad_line. */
+    bool memory_pack_card_first;
+    uint8_t memory_pack_card_first_opt[O2N_OPTION_MAX]; /* + 1, 0: no line */
     /* memory_pack_card_layout = log|scatter (log, EVT220): where the store's
        pages go in that file: one after the other at a write head, the writes
        of pages from all over the store in one run (o2n/cardlog.h), or each at
@@ -1740,6 +1746,7 @@ typedef struct {
     uint32_t barrier_l2, nkeys, l2_wait, fog_light_half, wind;
     uint32_t flow_keep, mist_keep, ripple_steps;
     uint32_t pack_rest_mib;
+    bool card_first;
     uint64_t keys[O2N_BARRIER_L2_KEYS_MAX];
 } O2nLightSwitches;
 void o2n_light_switches(const O2nGameInfo *gi, const O2nConfig *cfg, O2nLightSwitches *out);

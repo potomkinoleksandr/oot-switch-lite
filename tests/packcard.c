@@ -254,7 +254,34 @@ int main(void)
     g_writes = g_sleeps = 0;
     CHECK(o2n_packcard_write(0, run, sizeof(run)) == 0 && g_writes == 4 && !g_sleeps);
     o2n_packcard_urgent(false);
+    /* memory_pack_card_first: the first piece waits too, all waits of a write
+       within the run's limit, a shorter one when urgent; off again, as before. */
+    CHECK(!o2n_packcard_room(0) && !o2n_packcard_file_piece());
+    o2n_packcard_set_first(true);
+    CHECK(o2n_packcard_piece() == 32u << 10 && o2n_packcard_file_piece() == 64u << 10);
+    for (int urgent = 0; urgent < 2; urgent++) {
+        o2n_packcard_urgent(urgent);
+        g_o2n_cardq.pauses = g_writes = g_sleeps = 0;
+        const u64 f0 = armGetSystemTick();
+        CHECK(o2n_packcard_write(0, run, sizeof(run)) == 0 && g_writes == 4);
+        const u64 fms = armTicksToNs(armGetSystemTick() - f0) / 1000000u;
+        const u64 most = urgent ? O2N_CARDQ_URGENT_RUN_NS : O2N_CARDQ_FIRST_RUN_NS;
+        CHECK(g_sleeps && g_o2n_cardq.pauses >= 1 && fms >= most / 1000000u && fms < 1000);
+        CHECK(!memcmp(g_data, run, sizeof(run)));
+        CHECK(o2n_packcard_room(0) >= O2N_CARDQ_URGENT_RUN_NS && g_o2n_cardq.file_pauses);
+    }
+    o2n_packcard_urgent(false);
     g_o2n_cardq.readers = 0;
+    g_o2n_cardq.read_last = 0; /* no read: no wait */
+    g_writes = g_sleeps = 0;
+    CHECK(o2n_packcard_write(0, run, sizeof(run)) == 0 && g_writes == 4 && !g_sleeps);
+    o2n_packcard_set_piece(512);
+    CHECK(o2n_packcard_piece() == 128u << 10);
+    o2n_packcard_set_piece(0);
+    CHECK(o2n_packcard_piece() == 128u << 10);
+    o2n_packcard_set_first(false);
+    CHECK(!o2n_packcard_piece());
+    o2n_packcard_set_piece(32);
     g_writes = 0;
     g_write_at_fail = 2;
     CHECK(o2n_packcard_write(0, run, sizeof(run)) == 0x1234 && g_writes == 2);

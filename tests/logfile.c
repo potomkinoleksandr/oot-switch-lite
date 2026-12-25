@@ -16,6 +16,7 @@
 #include "o2n/cardq.h"
 #include "o2n/log.h"
 #include "o2n/logflush.h"
+#include "o2n/packcard.h"
 #include "o2n/util.h"
 
 #define CHECK(x)                                                                                   \
@@ -27,6 +28,20 @@
     } while (0)
 
 O2nCardQ g_o2n_cardq;
+
+/* memory_pack_card_first (src/runtime/packcard.c), played: 5 ms a wait. */
+static bool g_first;
+static int g_rooms;
+uint64_t o2n_packcard_room(uint64_t run_ns)
+{
+    (void)run_ns;
+    g_rooms += g_first;
+    return g_first ? 5000000u : 0;
+}
+uint32_t o2n_packcard_file_piece(void)
+{
+    return g_first ? 64u << 10 : 0;
+}
 
 /* The clock: ticks of 19.2 MHz, moved by the test. */
 static u64 g_now = 1000;
@@ -255,6 +270,24 @@ int main(int argc, char **argv)
     o2n_logfile_pump();
     CHECK(g_own_flushes >= 1);
     lines_in(g_own, (size_t)g_own_size, 0, 4100);
+
+    /* memory_pack_card_first: writes in pieces of 64 KiB, each after a wait, and
+       the fsync too; a forced pump waits for nothing. */
+    g_first = true;
+    int w0 = g_own_writes;
+    put(4100, 6100); /* about 160 KiB in one drain */
+    CHECK(o2n_logfile_tick()); /* the full buffer (128 KiB), the rest waits */
+    CHECK(g_own_writes - w0 == 2 && g_rooms == 2);
+    const int f0 = g_own_flushes;
+    wait_ms(6000);
+    CHECK(o2n_logfile_tick()); /* the rest and the fsync */
+    CHECK(g_own_writes - w0 == 3 && g_own_flushes == f0 + 1 && g_rooms == 4);
+    g_rooms = 0;
+    put(6100, 6110);
+    o2n_logfile_pump();
+    CHECK(!g_rooms);
+    g_first = false;
+    lines_in(g_own, (size_t)g_own_size, 0, 6110);
     o2n_logfile_close();
 
     /* A session that refuses: the log stays on fsdev, appended. */

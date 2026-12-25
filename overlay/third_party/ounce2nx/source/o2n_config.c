@@ -2386,6 +2386,20 @@ bool o2n_game_info_load(O2nGameInfo *gi, const char *path)
             } else {
                 gi->memory_pack_rest_mib = (uint32_t)u;
             }
+        } else if (strcmp(key, "memory_pack_card_first") == 0) {
+            const char *v = val;
+            uint8_t opt = 0;
+            const bool opt_ok = parse_option_prefix(gi, &v, &opt);
+            const bool on = strcmp(v, "on") == 0;
+            if (!opt_ok || (!on && strcmp(v, "off") != 0)) {
+                if (!gi->memory_warp_bad_line) {
+                    gi->memory_warp_bad_line = lineno;
+                }
+            } else if (opt) {
+                gi->memory_pack_card_first_opt[opt - 1] = (uint8_t)(1 + on);
+            } else {
+                gi->memory_pack_card_first = on;
+            }
         } else if (strcmp(key, "memory_pack_card_below") == 0) {
             if (parse_u64(val, &u) && u <= 1024 && (!u || u >= 96)) {
                 gi->memory_pack_card_below_mib = (uint32_t)u;
@@ -2906,7 +2920,8 @@ void o2n_light_switches(const O2nGameInfo *gi, const O2nConfig *cfg, O2nLightSwi
                               .flow_keep = gi->flow_keep,
                               .mist_keep = gi->mist_keep,
                               .ripple_steps = gi->ripple_steps,
-                              .pack_rest_mib = gi->memory_pack_rest_mib};
+                              .pack_rest_mib = gi->memory_pack_rest_mib,
+                              .card_first = gi->memory_pack_card_first};
     memcpy(out->keys, gi->barrier_l2_keys, sizeof(out->keys));
     for (uint32_t i = 0; i < gi->barrier_l2_opts; i++) {
         if (o2n_option_on(gi, cfg, gi->barrier_l2_opt[i].option - 1u, NULL)) {
@@ -2918,7 +2933,7 @@ void o2n_light_switches(const O2nGameInfo *gi, const O2nConfig *cfg, O2nLightSwi
     for (uint32_t k = 0; k < gi->option_count; k++) {
         if (!(gi->l2_wait_opt[k] || gi->fog_light_half_opt[k] || gi->wind_opt[k] ||
               gi->flow_keep_opt[k] || gi->mist_keep_opt[k] || gi->ripple_steps_opt[k] ||
-              gi->memory_pack_rest_opt[k]) ||
+              gi->memory_pack_rest_opt[k] || gi->memory_pack_card_first_opt[k]) ||
             !o2n_option_on(gi, cfg, k, NULL)) {
             continue;
         }
@@ -2942,6 +2957,9 @@ void o2n_light_switches(const O2nGameInfo *gi, const O2nConfig *cfg, O2nLightSwi
         }
         if (gi->memory_pack_rest_opt[k]) {
             out->pack_rest_mib = gi->memory_pack_rest_opt[k] - 1u;
+        }
+        if (gi->memory_pack_card_first_opt[k]) {
+            out->card_first = gi->memory_pack_card_first_opt[k] == 2;
         }
     }
 }

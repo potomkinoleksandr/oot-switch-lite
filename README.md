@@ -27,6 +27,8 @@ Kokiri Forest, 3D at 512x288, menus at 1280x720:
 - **Fixes:** white doors, ivy and ropes; flashing leaves; plants jumping between two positions.
 - **Normal speed at a low frame rate:** the game's logic follows the real frame time, down to 15 or 10 fps.
 - **Memory cleanup rests in play** (`memory_pack_rest`): meant for steadier frames. **Not tried on a console yet.**
+- **The game's SD card reads go first** (`memory_pack_card_first`, after commit `1b454fc` by arthur-moebios): the
+  runtime's own writes wait for them. **Not tried on a console yet.**
 
 The next section shows each problem, how it was found and what fixed it.
 
@@ -187,8 +189,10 @@ The last two rows are walks on different routes. No change was seen in houses or
 **Proof.** The GPU has nothing to do, so this is not graphics. The game's memory is full: 3,283 of 3,285 MB. In this run
 the log counts 5,951 waits for memory and 3,060 reads of packed memory from the SD card, 18.4 seconds in all.
 
-**State.** Not fixed. It comes mostly in the first two minutes after loading. The newest change (`memory_pack_rest`) stops
-the memory cleanup while enough is free. It aims at the smaller hitches in normal play and **has not run on a console yet**.
+**State.** Not fixed. It comes mostly in the first two minutes after loading. Two newer changes aim
+at the smaller hitches in normal play, and **neither has run on a console yet**: `memory_pack_rest` stops the memory
+cleanup while enough is free, and `memory_pack_card_first` lets the game's reads of the SD card go before the runtime's
+writes. In four runs 12 to 16% of the reads began behind such a write and took 44 to 56% of all the reading time.
 
 ## What is where
 

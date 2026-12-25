@@ -215,9 +215,66 @@ void o2n_packcard_set_piece(uint32_t kib)
     g_piece = kib << 10;
 }
 
+static bool g_first; /* memory_pack_card_first */
+
+void o2n_packcard_set_first(bool on)
+{
+    __atomic_store_n(&g_first, on, __ATOMIC_RELEASE);
+}
+
+static bool first_on(void)
+{
+    return __atomic_load_n(&g_first, __ATOMIC_ACQUIRE);
+}
+
 uint32_t o2n_packcard_piece(void)
 {
-    return g_piece;
+    return first_on() && (!g_piece || g_piece > O2N_CARDQ_FIRST_PIECE) ? O2N_CARDQ_FIRST_PIECE
+                                                                      : g_piece;
+}
+
+uint32_t o2n_packcard_file_piece(void)
+{
+    return first_on() ? O2N_CARDQ_FIRST_FILE_PIECE : 0;
+}
+
+/* memory_pack_card_first: before a write, waits for the card's reads and a quiet
+   gap after them, within o2n/cardq.h's limits. The ns it waited. */
+static uint64_t room_first(uint64_t run_ns, uint64_t *pauses, uint64_t *ticks, uint64_t *cut)
+{
+    O2nCardQ *q = &g_o2n_cardq;
+    const u64 t0 = armGetSystemTick();
+    uint64_t waited = 0;
+    uint32_t readers;
+    bool paused = false;
+    for (;;) {
+        readers = __atomic_load_n(&q->readers, __ATOMIC_ACQUIRE);
+        const uint64_t last = __atomic_load_n(&q->read_last, __ATOMIC_ACQUIRE);
+        const u64 now = armGetSystemTick();
+        waited = armTicksToNs(now - t0);
+        const uint64_t idle = !last ? ~0ull : now > last ? armTicksToNs(now - last) : 0;
+        const uint64_t step = o2n_cardq_pause_first(readers, idle, g_urgent, waited, run_ns + waited);
+        if (!step) {
+            break;
+        }
+        svcSleepThread((s64)step);
+        paused = true;
+    }
+    if (!paused) {
+        return 0;
+    }
+    __atomic_add_fetch(pauses, 1u, __ATOMIC_RELAXED);
+    __atomic_add_fetch(ticks, armGetSystemTick() - t0, __ATOMIC_RELAXED);
+    if (cut) {
+        __atomic_add_fetch(cut, readers != 0, __ATOMIC_RELAXED);
+    }
+    return waited;
+}
+
+uint64_t o2n_packcard_room(uint64_t run_ns)
+{
+    O2nCardQ *q = &g_o2n_cardq;
+    return first_on() ? room_first(run_ns, &q->file_pauses, &q->file_pause_ticks, NULL) : 0;
 }
 
 /* Before a piece after the first: waits while reads of the card are in flight,
@@ -275,16 +332,20 @@ uint32_t o2n_packcard_writev(const O2nPackcardIo *v, uint32_t nv)
     Result rc = 0;
     uint64_t run_ns = 0;
     bool first = true;
+    const bool reads_first = first_on();
+    const uint32_t piece = o2n_packcard_piece();
     uint32_t k = 0, done = 0; /* the next byte: entry k, done bytes in */
     while (k < nv && R_SUCCEEDED(rc)) {
-        if (!first) {
+        if (reads_first) {
+            run_ns += room_first(run_ns, &q->pauses, &q->pause_ticks, &q->pause_cut);
+        } else if (!first) {
             run_ns += make_room(run_ns);
         }
         first = false;
         const uint64_t at = v[k].off + done;
-        uint32_t n = o2n_cardq_piece(v[k].size - done, g_piece);
+        uint32_t n = o2n_cardq_piece(v[k].size - done, piece);
         const u8 *from = (const u8 *)v[k].from + done;
-        const uint32_t room = g_piece && g_piece < GATHER_BYTES ? g_piece : GATHER_BYTES;
+        const uint32_t room = piece && piece < GATHER_BYTES ? piece : GATHER_BYTES;
         if (g_gather && n < room && n == v[k].size - done && k + 1 < nv &&
             v[k + 1].off == at + n) {
             /* Entries that go on in the file: one piece of the gather buffer. */

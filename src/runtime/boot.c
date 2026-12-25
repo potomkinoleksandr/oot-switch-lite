@@ -1234,6 +1234,13 @@ static void sd_status(bool final)
             (unsigned long)(reads[O2N_CARDQ_NEAR_CLEAR] - reads0[O2N_CARDQ_NEAR_CLEAR]));
     }
     if (final || ++rounds % 6 == 0) {
+        O2N_INFO("SD card since the start: store pieces waited for reads %lu times, %lu ms (%lu "
+                 "until a limit), log and list writes %lu times, %lu ms (memory_pack_card_first)",
+                 (unsigned long)__atomic_load_n(&q->pauses, __ATOMIC_RELAXED),
+                 SD_MS(__atomic_load_n(&q->pause_ticks, __ATOMIC_RELAXED)),
+                 (unsigned long)__atomic_load_n(&q->pause_cut, __ATOMIC_RELAXED),
+                 (unsigned long)__atomic_load_n(&q->file_pauses, __ATOMIC_RELAXED),
+                 SD_MS(__atomic_load_n(&q->file_pause_ticks, __ATOMIC_RELAXED)));
         O2N_INFO_LONG(
             "SD card since the start: the log %lu KiB in %lu writes (%lu ms, the longest %lu ms) "
             "and %lu fsyncs (%lu ms, the longest %lu ms), %lu of those rounds written at once "
@@ -2415,7 +2422,7 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     if (gi->memory_warp_bad_line) {
         FAIL("%s line %u: memory_pack_card must be MiB, 0 or 64 to 1024, memory_pack_burst on, "
              "off, urgent or auto, memory_oom_wait seconds, 0 to 120, memory_pack_card_below MiB, 0 or 96 to 1024, "
-             "memory_pack_rest MiB, 0 or 96 to 512, "
+             "memory_pack_rest MiB, 0 or 96 to 512, memory_pack_card_first on or off, "
              "memory_pack_card_piece_kib KiB, 0 or 64 to 2048 in steps of 64, "
              "memory_pack_card_layout log or scatter, memory_pack_card_read page or blob, "
              "memory_pack_card_readahead pages, 0 to 15, memory_pack_card_warm on or off",
@@ -4030,6 +4037,9 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
             O2nLightSwitches rs;
             o2n_light_switches(gi, cfg, &rs);
             o2n_reclaim_set_rest(rs.pack_rest_mib);
+            o2n_packcard_set_first(rs.card_first);
+            O2N_INFO("%s: memory_pack_card_first %s", O2N_GAME_INFO_NAME,
+                     rs.card_first ? "on (the card's reads before the runtime's own writes)" : "off");
             O2N_INFO("%s: memory_pack_rest %u MiB%s", O2N_GAME_INFO_NAME, rs.pack_rest_mib,
                      rs.pack_rest_mib ? " (in play nothing is packed while that much is free)"
                                       : " (packing never rests)");
