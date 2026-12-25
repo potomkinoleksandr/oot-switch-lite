@@ -4,17 +4,70 @@ Changes to [Ounce2NX](https://github.com/arthur-moebios/Ounce2NX) that make the 
 Zelda: Ocarina of Time playable on a modded Switch Lite, from your own dump. It is an experiment, not a finished port.
 
 **No game files are included**: no dump, converted data, shader packs, movies or keys. The
-only pictures are a few screenshots that show the faults and fixes. You need your own copy
+only pictures are screenshots that show how it runs, the faults and the fixes. You need your own copy
 of the game (update `131072`, build ID `e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348`).
 
-## Speed so far
+## Performance
 
-Kokiri Forest, 3D at 512x288, menus at 1280x720:
+One Switch Lite, 3D at 512x288, menus at 1280x720. All pictures here are from one 39-minute run on battery (GPU at
+614 MHz), played through the Great Deku Tree and on to Hyrule Castle Town, where it crashed. The number in the top left corner is
+the frame rate at that moment.
 
-| Power | GPU clock | Frame rate |
-|---|---|---|
-| Battery | 614 MHz | about 18 to 22 fps (before the shorter plant distances) |
-| Charger, "low-power" to the console | 768 MHz | 25 to 29 fps, 27 on average |
+| Area | Average | Range | GPU work per frame | What limits it |
+|---|---|---|---|---|
+| [Kokiri Forest](#kokiri-forest) | 22 fps | 14 to 28 | 40 ms | GPU |
+| [Great Deku Tree](#great-deku-tree) | 32 fps | 27 to 39 | 29 ms | GPU |
+| [Great Deku Tree, Gohma](#great-deku-tree) | 26 fps | 24 to 27 | 37 ms | GPU |
+| [Hyrule Field](#hyrule-field) | 9 fps | 3 to 20 | 52 ms | Memory first, then the GPU |
+| [Hyrule Castle Town](#hyrule-castle-town) | not playable | 2.5 to 4.9 in the pictures taken there | 75 ms | Memory, then it crashes |
+
+*From the runtime's log, which reports the average of up to 600 frames at a time; "Range" is the lowest and highest report.
+Single moments go lower and higher, as the pictures show. Loading screens and a pause with the console asleep are left out.*
+
+### Kokiri Forest
+
+| Village: 21.7 fps | Cutscene: 19.0 fps |
+|---|---|
+| ![Link and a Kokiri in the village](docs/switch-lite/perf-kokiri-village.jpg) | ![Mido and Saria in a cutscene](docs/switch-lite/perf-kokiri-scene.jpg) |
+
+Plants and fog keep the GPU busy for almost the whole frame. On a charger, where the GPU runs at 768 MHz, an
+earlier run in the forest gave 25 to 29 fps, 27 on average.
+
+### Great Deku Tree
+
+| 29.5 fps | 33.0 fps |
+|---|---|
+| ![A wooden bridge inside the tree](docs/switch-lite/perf-deku-bridge.jpg) | ![A Skulltula fight](docs/switch-lite/perf-deku-skulltula.jpg) |
+| **34.2 fps** | **Gohma, close up: 16.9 fps** |
+| ![A torch room](docs/switch-lite/perf-deku-torches.jpg) | ![The fight with Gohma](docs/switch-lite/perf-deku-gohma.jpg) |
+
+The best area so far. Closed rooms with few plants stay around 30 fps on battery, from start to end. The boss is
+heavier, mostly when it fills the screen.
+
+### Hyrule Field
+
+| Leaving the forest: 20.1 fps | Running through grass: 15.0 fps |
+|---|---|
+| ![The path into Hyrule Field](docs/switch-lite/perf-field-exit.jpg) | ![Link running through grass](docs/switch-lite/perf-field-grass.jpg) |
+| **Cutscene: 4.5 fps** | **During a freeze: 0.6 fps** |
+| ![Link in the opening cutscene](docs/switch-lite/perf-field-scene.jpg) | ![The picture standing still](docs/switch-lite/perf-field-freeze.jpg) |
+
+Two problems at once:
+
+- **The GPU** needs 52 ms a frame, so even with nothing else in the way this would be about 19 fps.
+- **Memory is full** (3,285 of 3,285 MB), so the game keeps waiting for room. The longest freeze took 14.3 seconds. In that
+  one frame the log counts 17,703 waits for memory and 566 reads from the SD card.
+
+### Hyrule Castle Town
+
+| At the drawbridge: 8.5 fps | Through the gate: 3.9 fps |
+|---|---|
+| ![The drawbridge](docs/switch-lite/perf-town-drawbridge.jpg) | ![Link looking into the town](docs/switch-lite/perf-town-gate.jpg) |
+| **The opening scene: 4.9 fps** | **Seconds later** |
+| ![The Hyrule Castle Town title](docs/switch-lite/perf-town-title.jpg) | ![The software was closed because an error occurred](docs/switch-lite/perf-town-crash.jpg) |
+
+The town loads and its opening scene starts, then the game closes. The cause is in
+[Crash in Hyrule Castle Town](#10-crash-in-hyrule-castle-town).
 
 ## What is changed
 
@@ -34,7 +87,7 @@ The next section shows each problem, how it was found and what fixed it.
 
 ## Problems, proof and fixes
 
-Everything here was seen on one Switch Lite in Kokiri Forest. The pictures are its own screenshots or frames of a phone
+Everything here was seen on one Switch Lite, all but the crash in Kokiri Forest. The pictures are its own screenshots or frames of a phone
 video of its screen. "Log" is the runtime's `last.log`.
 
 | Problem | Cause | State |
@@ -48,6 +101,7 @@ video of its screen. "Log" is the runtime's `last.log`.
 | [Slow motion, late cutscenes](#7-slow-motion-and-late-cutscenes) | Fixed game step, 60 fps movies | Fixed down to 15 or 10 fps |
 | [Low frame rate](#8-low-frame-rate) | The GPU is the limit | Better, not a stable 30 |
 | [Freezes to 4-6 fps](#9-freezes-to-4-6-fps) | Memory is full | **Not fixed** |
+| [Crash in Hyrule Castle Town](#10-crash-in-hyrule-castle-town) | A buffer got no graphics memory | **Not fixed** |
 
 ### 1. White doors, ropes and ivy
 
@@ -156,7 +210,7 @@ with simulated frame times:
 
 ### 8. Low frame rate
 
-| First session: 10.8 fps, 614 MHz, 720x405 | Newest session: 28.5 fps, 768 MHz, 512x288 |
+| First session: 10.8 fps, 614 MHz, 720x405 | Later, on the charger: 28.5 fps, 768 MHz, 512x288 |
 |---|---|
 | ![Status Monitor showing 10.8 fps](docs/switch-lite/speed-first.jpg) | ![Status Monitor showing 28.5 fps](docs/switch-lite/speed-now.jpg) |
 
@@ -189,10 +243,30 @@ The last two rows are walks on different routes. No change was seen in houses or
 **Proof.** The GPU has nothing to do, so this is not graphics. The game's memory is full: 3,283 of 3,285 MB. In this run
 the log counts 5,951 waits for memory and 3,060 reads of packed memory from the SD card, 18.4 seconds in all.
 
-**State.** Not fixed. It comes mostly in the first two minutes after loading. Two newer changes aim
+**State.** Not fixed. In Kokiri Forest it comes mostly in the first two minutes after loading. In
+[Hyrule Field](#hyrule-field) it is worse and does not stop. Two newer changes aim
 at the smaller hitches in normal play, and **neither has run on a console yet**: `memory_pack_rest` stops the memory
 cleanup while enough is free, and `memory_pack_card_first` lets the game's reads of the SD card go before the runtime's
 writes. In four runs 12 to 16% of the reads began behind such a write and took 44 to 56% of all the reading time.
+
+### 10. Crash in Hyrule Castle Town
+
+**Proof.** The end of the log shows it step by step:
+
+1. The game has 3,276 of its 3,285 MB in use.
+2. It asks for a buffer of 8.4 MB. The graphics driver returns an error twice, so the buffer has no memory
+   and its address becomes 0.
+3. The next work for the GPU fails with a page fault: "write at 0x0".
+4. The game sees that the GPU has failed and stops itself.
+
+Two links are not proven, though everything else in the log fits them: that full memory made the driver refuse, and that
+the failed write was meant for this very buffer.
+
+**Why here.** The memory mapped to the GPU for textures kept growing on the way: 1,172 MB in the Great Deku Tree,
+1,764 MB on entering Hyrule Field, up to 2,004 MB in the town. In Hyrule Field and the town, 30 to 140 MB of it held no texture in use.
+
+**State.** Not fixed. Two ideas, neither built yet: give back the memory of textures no longer in use, and try again
+after a memory cleanup when a buffer gets no memory.
 
 ## What is where
 
