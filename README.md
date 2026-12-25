@@ -236,7 +236,10 @@ The overlay needs nx-ovlloader.
 ## Credits and licences
 
 - [Ounce2NX](https://github.com/arthur-moebios/Ounce2NX) and its contributors: nearly all of the code here. MIT, see
-  [LICENSE](LICENSE). Based on commit `fc55e6cc092e44a70531d4efe05e242cd65c7188`. Its
+  [LICENSE](LICENSE). Based on its public commit
+  `b683f01ae0b8bed71142d560a03aa13e7b71bde5` (EVT220) plus five changes from its branches `perf/thrash`, `perf/hitch`,
+  `zelda/next2` and `fix/neon-l2` (`5f53a2e`, `cfb40e1`, `232e93b`, `477eecd`, `526e7d9`). The first commit here names
+  `fc55e6cc`, which was only the id of that mix on our own computer. Its
   screenshots of the game, one working note and its GitHub release workflow were left out.
 - [libultrahand](https://github.com/ppkantorski/libultrahand) in `overlay/third_party/`: GPL-2.0, so the **built overlay is
   GPL-2.0**.
