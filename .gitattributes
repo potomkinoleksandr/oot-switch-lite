@@ -1,0 +1,18 @@
+* text=auto eol=lf
+
+# Keep generated or binary assets binary even if a future .gitignore rule changes.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.nro binary
+*.nso binary
+*.npdm binary
+*.nacp binary
+*.nsp binary
+*.nup binary
+*.bin binary
+
+# Unified-diff context lines start with a space by design (blank ones, tab-indented ones, the last one).
+*.patch whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab

@@ -1,0 +1,6 @@
+# The shader extractor's Python packages (external/shader-venv), pinned.
+# The engine's setup-python and scripts/build-shader-tools.sh install them.
+lz4==4.4.5
+# Python 3.10 at least (the engine's minimum): backports.zstd has no build
+# for 3.9. 3.14 has zstd itself (compression.zstd).
+backports.zstd==1.8.1; python_version < "3.14"

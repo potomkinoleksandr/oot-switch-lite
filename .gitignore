@@ -1,0 +1,71 @@
+# Local settings and fetched or built tools
+.env
+private/
+external/
+# A game profile's paths on this machine, and what the desktop app copied
+# to the console from it
+games/*/local.ini
+games/*/local.ini.*.tmp
+games/*/copied.json
+
+# Build output
+build/
+app/build/
+*.elf
+*.map
+*.nro
+*.nso
+*.npdm
+*.nacp
+*.pfs0
+*.nsp
+*.xci
+*.nca
+*.cnmt
+*.tik
+*.cert
+*.packed
+hacbrewpack_backup/
+hacbrewpack_nsp/
+hacbrewpack_nca/
+hacbrewpack_temp/
+tools/shaders/xlate/bin/
+tools/shaders/xlate/obj/
+third_party/ryujinx-shader/src/*/bin/
+third_party/ryujinx-shader/src/*/obj/
+
+# Game files and keys: never in the tree
+*.nup
+*.kip
+*.keys
+prod.keys
+title.keys
+dev.keys
+keys.dat
+keys.txt
+keys.ini
+romfs/
+exefs/
+control.nacp
+*.sav
+*.save
+*.romfs
+*.exefs
+
+# Python, editors, logs
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+compile_commands.json
+compile_flags.txt
+.cache/
+.DS_Store
+Thumbs.db
+*.log
+*.dmp
+crash_*.txt
+# core dumps (files only: src/borealis_notify/include/borealis/core/ stays)
+*.core
+core
+!core/

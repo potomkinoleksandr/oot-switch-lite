@@ -1,0 +1,74 @@
+#version 460
+// FSR 1's second pass (o2n/upscale.h): RCAS, the sharpening of AMD
+// FidelityFX FSR 1 (MIT, notice in LICENSE-FSR1.txt), on the EASU
+// result, which has the output's size. Its tone-mapped variant reads
+// EASU's tone-mapped result and carries its alpha.
+
+layout (location = 0) out vec4 out_colour;
+layout (binding = 0) uniform sampler2D src;
+layout (std140, binding = 0) uniform Up {
+    vec4 frag; // output position: x = fc.x + frag.x, y = fc.y * frag.y + frag.z
+    vec4 map;  // source texel coordinate = output position * map.xy + map.zw
+    vec4 lim;  // texel centres of the crop's edges
+    vec4 misc; // xy: 1 / texture size, z: RCAS strength
+    ivec4 box; // first and last texel of the crop
+};
+
+#ifdef O2N_TM
+// The tone-mapped variant (o2n/upscale.h; app/Makefile defines O2N_TM):
+// the result goes back to linear light through c / (1 - max(r, g, b)).
+vec3 untonemap(vec3 c)
+{
+    c = clamp(c, vec3(0.0), vec3(1.0 - 1.0 / 4096.0));
+    return c / (1.0 - max(max(c.r, c.g), c.b));
+}
+#endif
+
+float luma2(vec3 c)
+{
+    return c.b * 0.5 + (c.r * 0.5 + c.g);
+}
+
+// RCAS on the cross b (above), d (left), e (centre), f (right), h (below).
+vec3 rcas(vec3 b, vec3 d, vec3 e, vec3 f, vec3 h, float strength)
+{
+    float bL = luma2(b), dL = luma2(d), eL = luma2(e), fL = luma2(f), hL = luma2(h);
+    // Noise: the centre against its ring, relative to the range.
+    float nz = 0.25 * (bL + dL + fL + hL) - eL;
+    float range = max(max(max(bL, dL), max(eL, fL)), hL) - min(min(min(bL, dL), min(eL, fL)), hL);
+    nz = clamp(abs(nz) / max(range, 1.0 / 1024.0), 0.0, 1.0);
+    nz = -0.5 * nz + 1.0;
+    // The largest negative lobe that neither clips below 0 nor above 1.
+    vec3 mn4 = min(min(b, d), min(f, h));
+    vec3 mx4 = max(max(b, d), max(f, h));
+    vec3 hit_min = mn4 / max(4.0 * mx4, vec3(1.0 / 1024.0));
+    vec3 hit_max = (1.0 - mx4) / min(4.0 * mn4 - 4.0, vec3(-1.0 / 1024.0));
+    vec3 lobe3 = max(-hit_min, hit_max);
+    float lobe = max(-0.1875, min(max(lobe3.r, max(lobe3.g, lobe3.b)), 0.0)) * strength;
+    lobe *= nz;
+    return (lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0);
+}
+
+void main()
+{
+    vec2 o = vec2(gl_FragCoord.x + frag.x, gl_FragCoord.y * frag.y + frag.z);
+    ivec2 p = clamp(ivec2(floor(o * map.xy + map.zw)), box.xy, box.zw);
+    // The neighbours' columns and rows, clamped once.
+    int x0 = max(p.x - 1, box.x), x2 = min(p.x + 1, box.z);
+    int y0 = max(p.y - 1, box.y), y2 = min(p.y + 1, box.w);
+#ifdef O2N_TM
+    vec4 e4 = texelFetch(src, p, 0);
+    vec3 e = e4.rgb;
+#else
+    vec3 e = texelFetch(src, p, 0).rgb;
+#endif
+    vec3 b = texelFetch(src, ivec2(p.x, y0), 0).rgb;
+    vec3 d = texelFetch(src, ivec2(x0, p.y), 0).rgb;
+    vec3 f = texelFetch(src, ivec2(x2, p.y), 0).rgb;
+    vec3 h = texelFetch(src, ivec2(p.x, y2), 0).rgb;
+#ifdef O2N_TM
+    out_colour = vec4(untonemap(rcas(b, d, e, f, h, misc.z)), e4.a);
+#else
+    out_colour = vec4(rcas(b, d, e, f, h, misc.z), 1.0);
+#endif
+}

@@ -1,0 +1,44 @@
+# The paths on this machine for one game (docs/profile.md).
+#
+# Copy this file next to the game's profile.ini as local.ini:
+#   cp games/local.ini.template games/<folder>/local.ini
+# then remove the '# ' in front of each line you need and write your own
+# path after '='. Use full paths. local.ini is git-ignored: it never goes
+# into the repository. pack-game.py new writes it from this file, with exefs
+# filled in.
+#
+# Nothing here is needed for the patches: write-ini, push-ini, set and
+# make game work without this file. A command that needs a path you have not
+# set names the key and this file.
+
+# Your dump's ExeFS directory, of the update profile.ini's 'version' names
+# (the patches are made for that update). The romfs folder next to it is the
+# game's data. Needed by push-game, push-romfs and stage-romfs.
+# exefs = /path/to/dump/updates/<version>/exefs
+
+# The home-screen icon: a 256x256 baseline JPEG of at most 128 KiB, read by
+# make game. Without it the title has no icon.
+# icon = /path/to/icon.jpg
+
+# The shader pack built from your dump (docs/usage.md, "Shader pack"). Its
+# parts, shaders.sbuf and shaders.fix.pack in the same folder go with it.
+# Uploaded by push-game, push-sbuf and push-fix.
+# shader_pack = /path/to/shaders.pack
+
+# Only for a game with movies larger than 1280x720 or faster than 30 fps:
+# those movies re-encoded by tools/host/o2n_movies.py (docs/usage.md,
+# "Movies"; the desktop app makes it). Uploaded by push-game and push-movies.
+# movie_pack = /path/to/movies.pack
+
+# The game's DLC (add-on content): a folder holding their dumps, each
+# <id>/<version>/romfs (the folder dlc/ of a dump folder, or one DLC's own
+# folder). Unset: dlc/ in the dump folder of exefs, when there is one.
+# Copied by push-dlc, also one that only unlocks content inside the game.
+# dlc = /path/to/dump/dlc
+
+# DLC not to copy: their IDs (16 hex digits), separated by spaces. push-dlc
+# renames them on the card to <id>.off, which the runtime skips.
+# dlc_off = <id> <id>
+
+# movie_size and movie_fps lines of older desktop apps are not read: the app
+# always re-encodes to at most 1280x720 at 30 fps.

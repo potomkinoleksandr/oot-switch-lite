@@ -1,0 +1,76 @@
+#pragma once
+/*
+ * The pack store's copy on the SD card: memory_pack_card = <MiB> (game.ini).
+ *
+ * Packed memory (o2n/pack.h) still takes room: 376 MiB of store before
+ * EVT167's warp, and the next scene found no more. With this, the supervisor
+ * writes the store's pages to a file while the game plays
+ * (src/runtime/reclaim.c card_tick), each page at the same offset
+ * (o2n/packstore.h). The pages stay mapped, so a chunk comes back as fast as
+ * before. When memory runs short they are unmapped, hundreds of MiB at once,
+ * and a chunk whose packed bytes are on the card only is read from there by
+ * the thread that needs it. Its bytes are checked against the hash packing
+ * took of the chunk: a block that does not read back right never reaches the
+ * game.
+ *
+ * Packed memory on the SD card, with the runtime's thread budget (no thread
+ * of its own), a fsp-srv session of its own and reads on the thread that
+ * faults, is WhiteCoreWebUI's idea and was shown to work on a Switch 1 by his
+ * memory_swap (commit 2e96055 of https://github.com/WhiteCoreWebUI/Ounce2NX).
+ * There a chunk leaves the store as soon as it is written; here both copies
+ * stay until memory is short.
+ *
+ * A chunk that does not compress goes there too, whole (EVT170, o2n/pack.h): in
+ * the store alone it would win nothing.
+ *
+ * The file (O2N_PACKCARD_PATH) holds game memory, and means nothing once the
+ * game has stopped: its size is all that is kept from one run to the next.
+ */
+#include <stdbool.h>
+#include <stdint.h>
+
+#define O2N_PACKCARD_PATH "/switch/ounce2nx/memory-pack.bin"
+#define O2N_PACKCARD_MAX_MIB 1024u /* the store's range (O2N_PACK_STORE_SIZE) */
+
+/* memory_pack_card (boot, before packing is set up); 0: none. */
+void o2n_packcard_set(uint32_t mib);
+/* o2n_pack_init: makes or opens the file. Its size in bytes, 0 if there is
+   none (off, or it could not be made). Deletes the file of an earlier run
+   when the switch is off. */
+uint64_t o2n_packcard_start(void);
+/* The supervisor: size bytes at from to offset off, at a low priority among
+   the card's users. 0, or fs's result. */
+uint32_t o2n_packcard_write(uint64_t off, const void *from, uint32_t size);
+/* Several writes as one (memory_pack_card_layout = log: pages from all over
+   the store to slots one after the other): in pieces as o2n_packcard_write,
+   the pause for reads before each piece after the first of all. 0, or the
+   first failure (the rest is not written). */
+typedef struct {
+    uint64_t off;
+    const void *from;
+    uint32_t size;
+} O2nPackcardIo;
+uint32_t o2n_packcard_writev(const O2nPackcardIo *v, uint32_t n);
+/* The store's writes so far, one fsFileWrite (a piece) each: how many, their
+   bytes, those that began where the one before ended and their bytes, by size
+   (under 128 KiB, under 512 KiB, more), their ticks and the longest.
+   Supervisor. */
+typedef struct {
+    uint64_t ios, bytes, seq_ios, seq_bytes, small, mid, big, ticks, max_ticks;
+} O2nPackcardIoStats;
+void o2n_packcard_io_stats(O2nPackcardIoStats *t);
+/* The writes from here on go before the game's own reads of the card, not behind
+   them (memory is short: what they write is what the game waits for). */
+void o2n_packcard_hurry(bool on);
+/* memory_pack_card_piece_kib (boot): a write goes in pieces of that many KiB,
+   and before each piece after the first it waits while the card's reads are in
+   flight, a short time at most (o2n/cardq.h); 0: one write. piece: in bytes. */
+void o2n_packcard_set_piece(uint32_t kib);
+uint32_t o2n_packcard_piece(void);
+/* The supervisor: while on (a map found no memory, or a thread waits for it),
+   the pieces follow each other without waiting for reads. */
+void o2n_packcard_urgent(bool on);
+/* One read of the file, on any thread, the exception entry's included: the
+   request is built in the thread's message buffer, whose bytes the caller
+   keeps (pack.c card_fetch). General registers only. */
+uint32_t o2n_packcard_read(uint64_t off, void *to, uint32_t size, uint64_t *got);
