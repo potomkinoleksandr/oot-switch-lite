@@ -26,7 +26,12 @@ enum {
     O2N_UP_NONE = 0,
     O2N_UP_SHARP = 1,
     O2N_UP_FSR1 = 2,
-    O2N_UP_COUNT = 3,
+    /* FSR 1 with less of its sharpening, and with none (EASU alone). */
+    O2N_UP_FSR1_SOFT = 3,
+    O2N_UP_FSR1_SMOOTH = 4,
+    /* Bilinear + sharpening with as little of it as FSR 1 (soft): one pass. */
+    O2N_UP_SHARP_SOFT = 5,
+    O2N_UP_COUNT = 6,
 };
 
 /* The settings value ("sharp", "fsr1"; "" for none) and the label the
@@ -41,11 +46,16 @@ const char *o2n_up_passes(uint32_t mode, bool fxaa);
    unknown name. */
 uint32_t o2n_up_from_name(const char *name);
 
+/* Whether a mode runs FSR 1's passes, and its RCAS strength. */
+bool o2n_up_is_fsr1(uint32_t mode);
+float o2n_up_strength(uint32_t mode);
+
 /* RCAS strength: exp2(-stops) on AMD's scale (0 stops is the strongest,
    each stop halves it). Bilinear + sharpening: 0 stops; FSR 1: 0.2 stops,
    AMD's usual setting. */
 #define O2N_UP_SHARP_STRENGTH 1.0f
 #define O2N_UP_FSR1_STRENGTH 0.87055056f
+#define O2N_UP_FSR1_SOFT_STRENGTH 0.35f
 
 typedef struct {
     uint32_t x, y, w, h;

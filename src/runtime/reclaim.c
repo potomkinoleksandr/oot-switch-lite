@@ -22,6 +22,7 @@
 #include "o2n/pack.h"
 #include "o2n/packcard.h"
 #include "o2n/packpolicy.h"
+#include "o2n/packrest.h"
 #include "o2n/reclaim.h"
 #include "o2n/heapalias.h"
 #include "o2n/rpace.h"
@@ -2276,6 +2277,34 @@ static void policy_tick(u64 now, bool oom)
     g_pol_win = (__typeof__(g_pol_win)){0};
 }
 
+/* memory_pack_rest (o2n/packrest.h): whether the packing and the passes rest
+   this tick. The time rested is counted for the summary. */
+static uint64_t g_rest_below; /* bytes, 0: never */
+static bool g_resting;
+static u64 g_rest_from;
+static uint64_t g_rest_ticks, g_rest_times;
+
+void o2n_reclaim_set_rest(uint32_t mib)
+{
+    __atomic_store_n(&g_rest_below, (uint64_t)mib << 20, __ATOMIC_RELAXED);
+}
+
+static bool rest_tick(uint64_t left)
+{
+    const u64 now = armGetSystemTick();
+    const bool rests =
+        o2n_pack_rests(g_resting, left, __atomic_load_n(&g_rest_below, __ATOMIC_RELAXED),
+                       g_burst || oom_recent(now));
+    if (g_resting) {
+        g_rest_ticks += now - g_rest_from;
+    } else if (rests) {
+        g_rest_times++;
+    }
+    g_rest_from = now;
+    g_resting = rests;
+    return rests;
+}
+
 /* The store's copy on the SD card (memory_pack_card, o2n/packcard.h). Before
    EVT167's warp the store took 376 MiB, 98% full, for 959 MiB packed: once its
    pages are on the card too, that memory is had back in milliseconds.
@@ -2716,6 +2745,9 @@ void o2n_reclaim_tick(void)
     if (!oom) {
         pack_asked();
         left = free_bytes();
+        if (rest_tick(left)) {
+            return;
+        }
         pack_steady(left);
         left = free_bytes();
     }
@@ -2975,6 +3007,14 @@ void o2n_reclaim_log_status(bool final)
                  (unsigned long)g_steady_stages, (unsigned long)(g_steady_below >> 20),
                  (unsigned long)(g_steady_bytes >> 20), (unsigned long)(g_steady_ns / 1000000ull),
                  g_bursts, (unsigned long)(BURST_DROP >> 20));
+    }
+    if (g_rest_times) {
+        O2N_INFO("memory pack rest: %lu ms rested so far, in %lu rests (memory_pack_rest, now %lu "
+                 "MiB; %s)",
+                 (unsigned long)(armTicksToNs(g_rest_ticks) / 1000000ull),
+                 (unsigned long)g_rest_times,
+                 (unsigned long)(__atomic_load_n(&g_rest_below, __ATOMIC_RELAXED) >> 20),
+                 g_resting ? "resting" : "not resting");
     }
     if (g_card_below && (g_card_rests || g_card_shorts)) {
         O2N_INFO("memory pack card: left alone in %lu ticks (memory_pack_card_below, %lu MiB "

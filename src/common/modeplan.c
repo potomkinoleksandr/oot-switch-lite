@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "o2n/upscale.h"
 #include "o2n/util.h"
 
 void o2n_text_init(O2nText *x)
@@ -149,7 +150,7 @@ void o2n_mode_live_plan(const O2nGameInfo *gi, const O2nConfig *boot, const O2nC
     }
     O2nText later_text, *later = &later_text;
     o2n_text_init(later);
-    uint32_t boot_up = o2n_present_upscale(gi, boot), boot_scene_up = o2n_scene_upscale(gi, boot);
+    uint32_t boot_scene_up = o2n_scene_upscale(gi, boot);
     char t[48];
     /* Options whose effects are set at boot. */
     for (uint32_t k = 0; k < gi->option_count; k++) {
@@ -177,12 +178,14 @@ void o2n_mode_live_plan(const O2nGameInfo *gi, const O2nConfig *boot, const O2nC
         }
         l->fps_limit = boot->fps_limit;
     }
-    /* The upscaler: none or the one the boot set up (nvn_upscale.c sets up
-       one); an upscale group whose members change the game's code waits. */
+    /* The upscaler: the present's is live; the scene's, none or the one the
+       boot set up; an upscale group whose members change the game's code waits. */
     bool up_ok = true;
     if (strcmp(l->upscaling, boot->upscaling) != 0) {
-        uint32_t pu = o2n_present_upscale(gi, l), su = o2n_scene_upscale(gi, l);
-        up_ok = (!pu || pu == boot_up) && (!su || su == boot_scene_up);
+        uint32_t su = o2n_scene_upscale(gi, l);
+        /* The present's: any, each kind checked at its first present
+           (nvn_upscale.c up_switch). */
+        up_ok = !su || su == boot_scene_up;
         for (uint32_t k = 0; up_ok && k < gi->option_count; k++) {
             up_ok = !in_upscale_group(gi, k) || o2n_option_live(gi, k);
         }

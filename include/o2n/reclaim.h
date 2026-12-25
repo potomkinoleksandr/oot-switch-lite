@@ -54,6 +54,8 @@ void o2n_reclaim_set_burst(uint32_t mode);
 
 /* memory_pack_card_below (o2n/cardwhen.h), boot. */
 void o2n_reclaim_set_card_below(uint32_t mib);
+/* memory_pack_rest (o2n/packrest.h): 0 for none. Boot, and any thread later. */
+void o2n_reclaim_set_rest(uint32_t mib);
 
 /* Times the game's threads were paused for a reclaim so far (any thread). */
 uint64_t o2n_reclaim_pauses(void);

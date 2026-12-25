@@ -1476,6 +1476,7 @@ static bool romfs_hide_valid(const char *v)
 bool o2n_game_info_load(O2nGameInfo *gi, const char *path)
 {
     memset(gi, 0, sizeof(*gi));
+    gi->wind = 100; /* gpu_wind: the game's own */
     gi->memory = O2N_MEMORY_LAZY;
     gi->lazy_heap_mib = O2N_LAZY_HEAP_MIB_DEFAULT;
     gi->lazy_chunk_kib = O2N_LAZY_CHUNK_KIB_DEFAULT;
@@ -1834,10 +1835,13 @@ bool o2n_game_info_load(O2nGameInfo *gi, const char *path)
         } else if (strcmp(key, "gpu_barrier_l2") == 0) {
             /* O2N_BARRIER_L2_*; compute may name compute shaders after it. */
             static const char *const k_l2[] = {"off", "on", "alternate", "compute", "waits"};
-            const size_t n = word_len(val);
+            const char *v = val;
+            uint8_t opt = 0;
+            const bool opt_ok = parse_option_prefix(gi, &v, &opt);
+            const size_t n = word_len(v);
             int i2 = -1;
-            for (int j = 0; j < 5; j++) {
-                if (strlen(k_l2[j]) == n && strncmp(val, k_l2[j], n) == 0) {
+            for (int j = 0; opt_ok && j < 5; j++) {
+                if (strlen(k_l2[j]) == n && strncmp(v, k_l2[j], n) == 0) {
                     i2 = j;
                 }
             }
@@ -1845,9 +1849,15 @@ bool o2n_game_info_load(O2nGameInfo *gi, const char *path)
             uint64_t keys[O2N_BARRIER_L2_KEYS_MAX];
             const bool ok =
                 i2 >= 0 &&
-                (val[n] == 0 || (i2 == O2N_BARRIER_L2_COMPUTE &&
-                                 o2n_bisect_add_keys(val + n, keys, &nkeys, O2N_BARRIER_L2_KEYS_MAX)));
-            if (ok) {
+                (v[n] == 0 || (i2 == O2N_BARRIER_L2_COMPUTE &&
+                               o2n_bisect_add_keys(v + n, keys, &nkeys, O2N_BARRIER_L2_KEYS_MAX)));
+            if (ok && opt && gi->barrier_l2_opts < O2N_BARRIER_L2_OPT_MAX) {
+                const uint32_t k = gi->barrier_l2_opts++;
+                gi->barrier_l2_opt[k].option = opt;
+                gi->barrier_l2_opt[k].mode = (uint8_t)i2;
+                gi->barrier_l2_opt[k].nkeys = (uint8_t)nkeys;
+                memcpy(gi->barrier_l2_opt[k].keys, keys, nkeys * sizeof(keys[0]));
+            } else if (ok && !opt) {
                 gi->barrier_l2 = (uint32_t)i2;
                 gi->barrier_l2_nkeys = nkeys;
                 memcpy(gi->barrier_l2_keys, keys, nkeys * sizeof(keys[0]));
@@ -2181,10 +2191,61 @@ bool o2n_game_info_load(O2nGameInfo *gi, const char *path)
             } else if (!gi->queue_bad_line) {
                 gi->queue_bad_line = lineno;
             }
+        } else if (strcmp(key, "gpu_flow_keep") == 0 || strcmp(key, "gpu_mist_keep") == 0) {
+            static const char *const k_mk[] = {"off", "half", "quarter"};
+            const bool flow = key[4] == 'f';
+            const char *v = val;
+            uint8_t opt = 0;
+            int i2 = parse_option_prefix(gi, &v, &opt) ? lookup(v, k_mk, 3) : -1;
+            if (i2 >= 0 && opt) {
+                (flow ? gi->flow_keep_opt : gi->mist_keep_opt)[opt - 1] = (uint8_t)(1 + i2);
+            } else if (i2 >= 0) {
+                *(flow ? &gi->flow_keep : &gi->mist_keep) = (uint32_t)i2;
+            } else if (!gi->queue_bad_line) {
+                gi->queue_bad_line = lineno;
+            }
+        } else if (strcmp(key, "gpu_ripple_steps") == 0) {
+            const char *v = val;
+            uint8_t opt = 0;
+            const bool opt_ok = parse_option_prefix(gi, &v, &opt);
+            const bool all = strcmp(v, "all") == 0;
+            if (!opt_ok || (!all && (!parse_u64(v, &u) || u < 1 || u > 63))) {
+                if (!gi->queue_bad_line) {
+                    gi->queue_bad_line = lineno;
+                }
+            } else if (opt) {
+                gi->ripple_steps_opt[opt - 1] = (uint8_t)(1 + (all ? 0 : u));
+            } else {
+                gi->ripple_steps = all ? 0 : (uint32_t)u;
+            }
+        } else if (strcmp(key, "gpu_wind") == 0) {
+            const char *v = val;
+            uint8_t opt = 0;
+            uint32_t p = 0, n = 0;
+            const bool opt_ok = parse_option_prefix(gi, &v, &opt);
+            while (n < 4 && v[n] >= '0' && v[n] <= '9') {
+                p = p * 10 + (uint32_t)(v[n++] - '0');
+            }
+            if (!opt_ok || !n || v[n] || p > 100) {
+                if (!gi->queue_bad_line) {
+                    gi->queue_bad_line = lineno;
+                }
+            } else {
+                gi->wind_set = true;
+                if (opt) {
+                    gi->wind_opt[opt - 1] = (uint8_t)(1 + p);
+                } else {
+                    gi->wind = p;
+                }
+            }
         } else if (strcmp(key, "gpu_fog_light_half") == 0) {
             static const char *const k_flh[] = {"off", "on", "quarter"};
-            int i2 = lookup(val, k_flh, 3);
-            if (i2 >= 0) {
+            const char *v = val;
+            uint8_t opt = 0;
+            int i2 = parse_option_prefix(gi, &v, &opt) ? lookup(v, k_flh, 3) : -1;
+            if (i2 >= 0 && opt) {
+                gi->fog_light_half_opt[opt - 1] = (uint8_t)(1 + i2);
+            } else if (i2 >= 0) {
                 gi->fog_light_half = (uint32_t)i2;
             } else if (!gi->queue_bad_line) {
                 gi->queue_bad_line = lineno;
@@ -2311,6 +2372,19 @@ bool o2n_game_info_load(O2nGameInfo *gi, const char *path)
                 *(w ? &gi->log_write_ms : &gi->log_sync_ms) = (uint32_t)u;
             } else if (!gi->log_bad_line) {
                 gi->log_bad_line = lineno;
+            }
+        } else if (strcmp(key, "memory_pack_rest") == 0) {
+            const char *v = val;
+            uint8_t opt = 0;
+            const bool opt_ok = parse_option_prefix(gi, &v, &opt);
+            if (!opt_ok || !parse_u64(v, &u) || (u && (u < 96 || u > 512))) {
+                if (!gi->memory_warp_bad_line) {
+                    gi->memory_warp_bad_line = lineno;
+                }
+            } else if (opt) {
+                gi->memory_pack_rest_opt[opt - 1] = (uint16_t)(1 + u);
+            } else {
+                gi->memory_pack_rest_mib = (uint32_t)u;
             }
         } else if (strcmp(key, "memory_pack_card_below") == 0) {
             if (parse_u64(val, &u) && u <= 1024 && (!u || u >= 96)) {
@@ -2496,8 +2570,12 @@ bool o2n_game_info_load(O2nGameInfo *gi, const char *path)
             }
         } else if (strcmp(key, "gpu_l2_wait") == 0) {
             static const char *const k_l2w[] = {"off", "barriers", "lists"};
-            int i2 = lookup(val, k_l2w, 3);
-            if (i2 >= 0) {
+            const char *v = val;
+            uint8_t opt = 0;
+            int i2 = parse_option_prefix(gi, &v, &opt) ? lookup(v, k_l2w, 3) : -1;
+            if (i2 >= 0 && opt) {
+                gi->l2_wait_opt[opt - 1] = (uint8_t)(1 + (i2 == 2 ? 3 : i2));
+            } else if (i2 >= 0) {
                 gi->l2_wait = i2 == 2 ? 3u : (uint32_t)i2;
             } else if (!gi->l2_wait_bad_line) {
                 gi->l2_wait_bad_line = lineno;
@@ -2818,6 +2896,56 @@ bool o2n_option_on(const O2nGameInfo *gi, const O2nConfig *cfg, uint32_t k, bool
     return gi->option[k].default_on;
 }
 
+void o2n_light_switches(const O2nGameInfo *gi, const O2nConfig *cfg, O2nLightSwitches *out)
+{
+    *out = (O2nLightSwitches){.barrier_l2 = gi->barrier_l2,
+                              .nkeys = gi->barrier_l2_nkeys,
+                              .l2_wait = gi->l2_wait,
+                              .fog_light_half = gi->fog_light_half,
+                              .wind = gi->wind,
+                              .flow_keep = gi->flow_keep,
+                              .mist_keep = gi->mist_keep,
+                              .ripple_steps = gi->ripple_steps,
+                              .pack_rest_mib = gi->memory_pack_rest_mib};
+    memcpy(out->keys, gi->barrier_l2_keys, sizeof(out->keys));
+    for (uint32_t i = 0; i < gi->barrier_l2_opts; i++) {
+        if (o2n_option_on(gi, cfg, gi->barrier_l2_opt[i].option - 1u, NULL)) {
+            out->barrier_l2 = gi->barrier_l2_opt[i].mode;
+            out->nkeys = gi->barrier_l2_opt[i].nkeys;
+            memcpy(out->keys, gi->barrier_l2_opt[i].keys, sizeof(out->keys));
+        }
+    }
+    for (uint32_t k = 0; k < gi->option_count; k++) {
+        if (!(gi->l2_wait_opt[k] || gi->fog_light_half_opt[k] || gi->wind_opt[k] ||
+              gi->flow_keep_opt[k] || gi->mist_keep_opt[k] || gi->ripple_steps_opt[k] ||
+              gi->memory_pack_rest_opt[k]) ||
+            !o2n_option_on(gi, cfg, k, NULL)) {
+            continue;
+        }
+        if (gi->l2_wait_opt[k]) {
+            out->l2_wait = gi->l2_wait_opt[k] - 1u;
+        }
+        if (gi->fog_light_half_opt[k]) {
+            out->fog_light_half = gi->fog_light_half_opt[k] - 1u;
+        }
+        if (gi->wind_opt[k]) {
+            out->wind = gi->wind_opt[k] - 1u;
+        }
+        if (gi->flow_keep_opt[k]) {
+            out->flow_keep = gi->flow_keep_opt[k] - 1u;
+        }
+        if (gi->mist_keep_opt[k]) {
+            out->mist_keep = gi->mist_keep_opt[k] - 1u;
+        }
+        if (gi->ripple_steps_opt[k]) {
+            out->ripple_steps = gi->ripple_steps_opt[k] - 1u;
+        }
+        if (gi->memory_pack_rest_opt[k]) {
+            out->pack_rest_mib = gi->memory_pack_rest_opt[k] - 1u;
+        }
+    }
+}
+
 bool o2n_option_live(const O2nGameInfo *gi, uint32_t k)
 {
     if (k >= gi->option_count) {
@@ -2827,8 +2955,14 @@ bool o2n_option_live(const O2nGameInfo *gi, uint32_t k)
         if (!choice_covers(gi->option[k].name, gi->option[m].name)) {
             continue;
         }
-        if (gi->max_aniso_opt[m] || (gi->scene_fxaa && gi->scene_fxaa_opt == m + 1)) {
+        if (gi->max_aniso_opt[m] || (gi->scene_fxaa && gi->scene_fxaa_opt == m + 1) ||
+            gi->l2_wait_opt[m]) {
             return false;
+        }
+        for (uint32_t i = 0; i < gi->barrier_l2_opts; i++) {
+            if (gi->barrier_l2_opt[i].option == m + 1) {
+                return false;
+            }
         }
         for (uint32_t i = 0; i < gi->patch_count; i++) {
             if (gi->patch[i].option == m + 1) {

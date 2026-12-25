@@ -38,6 +38,9 @@ the vertices that are seen in it (o2n_hidden.py light_step), where the runtime's
 
 --one-probe=<list>: the mesh shaders of the list ("<key> <seed>; <seed>..." a line, # comments) take their
 light from one probe of the eight around a leaf (o2n_probe.py); the seeds are expressions of the shader's.
+"<key> best" takes the probe with the largest weight, for plants whose position moves (wind, camera): a seed
+made of it is new in every frame, and the leaf flashes between the light of the eight.
+"<key> blend" blends the few probes that count without a step (some three a leaf): the one to use for them.
 
 --hoist: the task and mesh shaders whose code, as the translator orders it, keeps more than 96 values
 alive at once are compiled a second time with values worked out as soon as their operands are known
@@ -49,11 +52,15 @@ with; 128 and 112 bytes instead of 752 under its --maxregs of 128.
 --maxregs=<list>: the compute shaders of the list ("<key> <n>" a line) get at most n registers; what does
 not fit goes to the GPU's local memory. A partition of the Maxwell GPU holds 512 registers a thread's lane: a
 shader of 255 has two warps there, one of 64 eight, and while one waits for memory another can run.
+
+Always: a task or mesh shader whose module spills and whose source has wide raw loads (o2nGlobalLoad2/3/4)
+is compiled again with them one word at a time (uam's O2N_UAM_RAW_SCALAR), and that module is kept when it
+spills less, or as much with fewer registers (o2n_variants.py; with --hoist, the hoisted text too). Under
+--maxregs the wide loads can spill more: 11 of Ocarina of Time's mesh shaders capped at 128 registers did.
 """
 import concurrent.futures as cf
 import json
 import os
-import shutil
 import struct
 import subprocess
 import sys
@@ -64,15 +71,22 @@ import o2n_hidden as oh  # noqa: E402
 import o2n_hoist as ohs  # noqa: E402
 import o2n_mesh as om  # noqa: E402
 import o2n_probe as op  # noqa: E402
+import o2n_variants as ov  # noqa: E402
 
 
-def compile_one(uam, out, name, text, stage, fast=False, regs=0):
+def compile_one(uam, out, name, text, stage, fast=False, regs=0, scalar=False):
     g = os.path.join(out, "glsl", name + ".glsl")
     open(g, "w").write(text)
+    env = None
+    if regs or scalar:
+        env = dict(os.environ)
+        if regs:
+            env["O2N_UAM_MAXREG"] = str(regs)
+        if scalar:
+            env[ov.RAW_SCALAR_ENV] = "1"
     r = subprocess.run([uam] + (["--o2n-fast"] if fast else []) +
                        ["-s", stage, "-o", os.path.join(out, "dksh", name + ".dksh"), g],
-                       capture_output=True, text=True,
-                       env=dict(os.environ, O2N_UAM_MAXREG=str(regs)) if regs else None)
+                       capture_output=True, text=True, env=env)
     if r.returncode != 0:
         raise ValueError("uam (%s): %s" % (stage, (r.stdout + r.stderr).strip().replace("\n", " | ")[:400]))
 
@@ -134,37 +148,37 @@ def build(uam, gdir, out, j, indexed=False, direct=False, direct_task=False, fas
 
 def module_regs(path):
     """(local memory bytes a thread, registers) of a compiled module (its first program's header)."""
-    d = open(path, "rb").read()
-    po = struct.unpack_from("<I", d, 16)[0]
-    w = struct.unpack_from("<12I", d, po)
-    return w[10] + w[11], w[2]
+    return ov.module_cost(open(path, "rb").read())[:2]
 
 
 def compile_mesh(uam, out, k, text, fast, regs, hoist):
-    """A task or mesh shader's compute module; with hoist (--hoist, o2n_hoist.py) also with values worked
-    out early, kept when it spills less, or as much with fewer registers."""
-    compile_one(uam, out, k, text, "comp", fast, regs)
-    if not hoist:
-        return
-    h, facts = ohs.hoist(text)
-    if facts["refused"]:
-        print("%s: --hoist: %d functions left as they were (o2n_hoist.verify)" % (k, facts["refused"]))
-    if h == text:
-        return
+    """A task or mesh shader's compute module, the cheapest of its forms (o2n_variants.py): with raw
+    loads one word at a time when the wide ones spill more, and with hoist (--hoist, o2n_hoist.py)
+    also with values worked out early; a form is kept when it spills less, or as much with fewer
+    registers."""
     with tempfile.TemporaryDirectory() as d:
         for s in ("dksh", "glsl"):
             os.makedirs(os.path.join(d, s))
-        compile_one(uam, d, k, h, "comp", fast, regs)
-        old = module_regs(os.path.join(out, "dksh", k + ".dksh"))
-        new = module_regs(os.path.join(d, "dksh", k + ".dksh"))
-        kept = new < old
-        print("%s: --hoist: %d values alive at once at most where there were %d: %d registers and %d bytes of "
-              "spills a thread where there were %d and %d, %s" % (
-                  k, facts["alive"][1], facts["alive"][0], new[1], new[0], old[1], old[0],
-                  "kept" if kept else "left out"))
-        if kept:
-            for s, ext in (("dksh", ".dksh"), ("glsl", ".glsl")):
-                shutil.copyfile(os.path.join(d, s, k + ext), os.path.join(out, s, k + ext))
+        n = [0]
+
+        def comp(t, scalar):
+            n[0] += 1
+            name = "%s.%d" % (k, n[0])
+            compile_one(uam, d, name, t, "comp", fast, regs, scalar)
+            with open(os.path.join(d, "dksh", name + ".dksh"), "rb") as f:
+                return f.read()
+
+        m, t, facts = ov.compile_best(comp, text, ohs.FUNCTIONS if hoist else None)
+    if facts["hoist"] and facts["hoist"]["refused"]:
+        print("%s: --hoist: %d functions left as they were (o2n_hoist.verify)" % (k, facts["hoist"]["refused"]))
+    if len(facts["tried"]) > 1:
+        print("%s: %s; %s kept" % (k, ", ".join(
+            "%s %d registers and %d bytes of spills a thread" % (f, c[1], c[0]) for f, c in facts["tried"]),
+            facts["form"]))
+    with open(os.path.join(out, "glsl", k + ".glsl"), "w") as f:
+        f.write(t)
+    with open(os.path.join(out, "dksh", k + ".dksh"), "wb") as f:
+        f.write(m)
 
 
 def hidden_list(path):
@@ -197,6 +211,11 @@ def key_list(path, value):
     return res
 
 
+def probe_list(path):
+    """{key: its seeds, None for the probe with the largest weight, or o2n_probe.BLEND} of a --one-probe list."""
+    return key_list(path, lambda v: None if v == "best" else op.BLEND if v == op.BLEND else [x.strip() for x in v.split(";")])
+
+
 def main():
     names = ("--indexed-vs", "--direct-out", "--direct-task", "--fast", "--flat-raw", "--light-step", "--hoist")
     args = [a for a in sys.argv[1:] if a not in names and
@@ -206,7 +225,7 @@ def main():
         if a.startswith("--skip-hidden="):
             hidden.update(hidden_list(a.split("=", 1)[1]))
         elif a.startswith("--one-probe="):
-            probe.update(key_list(a.split("=", 1)[1], lambda v: [x.strip() for x in v.split(";")]))
+            probe.update(probe_list(a.split("=", 1)[1]))
         elif a.startswith("--maxregs="):
             regs.update(key_list(a.split("=", 1)[1], int))
     indexed, direct, direct_task, fast, flat, light, hoist = (a in sys.argv[1:] for a in names)

@@ -1,221 +1,247 @@
-# Ounce2NX
+# Ocarina of Time (Switch 2) on a Switch Lite
 
-Ounce2NX runs Switch 2 games natively on a Switch 1, from your own game
-dumps. Each game gets its own installable NSP.
+Changes to [Ounce2NX](https://github.com/arthur-moebios/Ounce2NX) that make the Switch 2 version of
+Zelda: Ocarina of Time playable on a modded Switch Lite, from your own dump. It is an experiment, not a finished port.
 
-The game's code runs directly on the Switch 1. Ounce2NX fills in what the
-Switch 1 is missing and converts the game's shaders for its GPU.
+**No game files are included**: no dump, converted data, shader packs, movies or keys. The
+only pictures are a few screenshots that show the faults and fixes. You need your own copy
+of the game (update `131072`, build ID `e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348`).
 
-## Games (work in progress)
+## Speed so far
 
-Each game has a profile in `games/`, with a page of its own:
+Kokiri Forest, 3D at 512x288, menus at 1280x720:
 
-| Game | Page | State |
+| Power | GPU clock | Frame rate |
 |---|---|---|
-| Pokopia | [games/pokopia](games/pokopia/README.md) | In progress |
-| Mario Tennis Fever | [games/mariotennis](games/mariotennis/README.md) | In progress |
-| Fast Fusion | [games/fast-fusion](games/fast-fusion/README.md) | In progress |
-| Donkey Kong Bananza | [games/bananza](games/bananza/) | Experimental, needs overclocking |
-| Mewgenics | [games/mewgenics](games/mewgenics/) | Experimental |
-| Zelda: Ocarina of Time | [games/oot-test](games/oot-test/README.md) | Experimental, in this fork: see below |
+| Battery | 614 MHz | about 18 to 22 fps (before the shorter plant distances) |
+| Charger, "low-power" to the console | 768 MHz | 25 to 29 fps, 27 on average |
 
-The desktop app shows experimental games. To hide them, set
-**Settings** > **Experimental** to **Hidden**.
+## What is changed
 
-## Zelda: Ocarina of Time (this fork)
+- **Settings change while you play**, from an overlay menu (`overlay/`) or by saving `settings.ini`.
+- **Sharp menus:** menus are drawn at 1280x720 while the 3D stays small.
+- **Less work for the GPU:** the mist and air maps are made less often and copied in between, the water ripples take
+  fewer steps, there is a cheaper upscaler ("Light (soft)"), and foliage distance and fog detail can go lower.
+- **Faster shaders:** the build tools pick the cheapest form of each shader (from the `perf/mesh-emul` branch).
+- **Movies at 30 fps** instead of 60, so they keep up with their music.
+- **Fixes:** white doors, ivy and ropes; flashing leaves; plants jumping between two positions.
+- **Normal speed at a low frame rate:** the game's logic follows the real frame time, down to 15 or 10 fps.
+- **Memory cleanup rests in play** (`memory_pack_rest`): meant for steadier frames. **Not tried on a console yet.**
 
-This fork works toward the Switch 2's Zelda: Ocarina of Time. Status on
-2026-12-16 (EVT204):
+The next section shows each problem, how it was found and what fixed it.
 
-- **Works:** the game boots, plays its movies, loads saves and plays. The
-  menus and the 3D picture are right; `language = pt-BR` in its game.ini
-  gives Brazilian Portuguese. Memory holds over long runs; since EVT199 the
-  runtime leaves its own memory out of what the game is told (from
-  WhiteCoreWebUI's fork), so no fixed trim is needed.
-- **Speed:** too slow to enjoy in the heavier places. On battery (GPU at 614
-  MHz) temples and the desert reach 20 to 60 fps, but Kakariko takes 60 ms
-  or more a frame. The cost is spread over about a thousand draws a pass and
-  the emulated mesh shaders, not the pixels: a smaller picture (EVT198) gave
-  nothing. The vertex and pixel shaders with raw memory reads save 3.5 to 5
-  ms a frame with the mesh shaders' quicker reads (EVT203: a fix pack from
-  `tools/shaders/o2n_rawflat.py`), not enough to feel.
-- **Cut for speed:** grass, plants and ivy, rain, the 1000x1000 shadow maps;
-  fewer lights, fog cells and environment map faces. The trees' leaves are
-  drawn. The settings app has Object detail and Foliage distance rows
-  (EVT200, EVT201), and a Frame rate row (EVT204: adaptive 20/30/60). Keep
-  detail at Lower, as Lowest loses water. Optional rows, off by default:
-  Volumetric fog, Fog density, Tree leaves, 30 FPS logic, Texture memory,
-  Resolution floor and Model meshlets ([the profile's page](games/oot-test/README.md#optional-rows)). Docked (GPU at 922 MHz), Hyrule
-  Field and the market run at 15 to 29 fps.
-- **The author's research ideas are done for now.** What is left untried is
-  listed at the end of [PROGRESS.md](games/oot-test/PROGRESS.md#where-this-stands-12-16).
-  Pull requests are welcome. What could go back upstream, split into small
-  PRs: [docs/upstream-prs.md](docs/upstream-prs.md).
+## Problems, proof and fixes
 
-More about it:
+Everything here was seen on one Switch Lite in Kokiri Forest. The pictures are its own screenshots or frames of a phone
+video of its screen. "Log" is the runtime's `last.log`.
 
-- [The profile's page](games/oot-test/README.md): the state in detail, how it
-  runs on a Switch 1, settings and setup
-- [Test by test](games/oot-test/PROGRESS.md): the whole road so far, with
-  console screenshots
+| Problem | Cause | State |
+|---|---|---|
+| [White doors, ropes and ivy](#1-white-doors-ropes-and-ivy) | A skip list named one shader too many | Fixed |
+| [Dark rectangles](#2-dark-rectangles) | Lighting read before the GPU had finished it | Fixed |
+| [Leaves flashing black and green](#3-leaves-flashing-black-and-green) | One random light probe per leaf | Fixed |
+| [Plants jumping between two positions](#4-plants-jumping-between-two-positions) | One of two copies of the air map went stale | Fixed |
+| [Spikes in the ground, pink textures](#5-spikes-in-the-ground-and-pink-textures) | Too little texture memory | Avoided by a setting |
+| [Blurry menus](#6-blurry-menus) | Menus shared the low 3D resolution | Fixed |
+| [Slow motion, late cutscenes](#7-slow-motion-and-late-cutscenes) | Fixed game step, 60 fps movies | Fixed down to 15 or 10 fps |
+| [Low frame rate](#8-low-frame-rate) | The GPU is the limit | Better, not a stable 30 |
+| [Freezes to 4-6 fps](#9-freezes-to-4-6-fps) | Memory is full | **Not fixed** |
 
-## What you need
+### 1. White doors, ropes and ivy
 
-- A Switch 1 on firmware 23.5.0 or newer, with Atmosphère, signature
-  patches and an NSP installer
-- Your own dump of the game: its `exefs` and `romfs` folders, or a `.nup`
-  file
-- Optional: your own dumps of the game's DLC
-- Your console's keys (`prod.keys`)
-- A PC with Linux, or Windows with WSL2
-- A way to copy files to the SD card: an FTP app on the Switch, USB, or a
-  card reader
-- ffmpeg, if you want to re-encode a game's movies
+| Before | After, same places |
+|---|---|
+| ![White door and ivy stems](docs/switch-lite/doors-before.jpg) | ![The door and ivy drawn normally](docs/switch-lite/doors-after.jpg) |
+| ![White ropes on a wooden gate](docs/switch-lite/ropes-before.jpg) | ![The ropes drawn normally](docs/switch-lite/ropes-after.jpg) |
 
-## Getting started on Linux
+**Proof.** The game draws these objects twice: first their depth, then their colour. In a captured frame the doorway,
+fence and floor were all there, but the door's colour was never drawn, so the bright sky showed through. The option
+"Plants: Off" skips a list of plant shaders, and one of them, `3439aaa071d868ae`, also colours ordinary objects.
 
-1. Download `Ounce2NX-x86_64.AppImage` from [Releases](../../releases) and
-   start it:
+**Fix.** That one shader is off the skip list (`gpu_skip` in `game.ini`). All three faults went away together.
+
+**What did not work.** Loosening the depth test. It let hidden parts through and broke the drawing order:
+
+![The same place with the depth test loosened](docs/switch-lite/doors-wrong-test.jpg)
+
+### 2. Dark rectangles
+
+| Frame 1 | Frame 2, up to a second later | Frame 3 |
+|---|---|---|
+| ![Dark rectangles near Link](docs/switch-lite/rectangles-1.jpg) | ![Rectangles in other places](docs/switch-lite/rectangles-2.jpg) | ![No rectangles](docs/switch-lite/rectangles-none.jpg) |
+
+**Proof.** The camera stands still, yet the rectangles change from frame to frame. Their edges lie on a 16x16 pixel grid,
+and inside them sunlit things lose their light. That points to light lists for screen tiles being read too early.
+
+**Fix.** `gpu_barrier_l2 = on` and `gpu_l2_wait = lists`, which already existed in Ounce2NX, make the GPU finish that work
+first. The rectangles were not seen again. Cost: about 0.9 ms a frame at 768 MHz, measured by switching the fix on and
+off while standing still. There is no "after" picture of exactly this spot.
+
+### 3. Leaves flashing black and green
+
+| Lit | A moment later |
+|---|---|
+| ![A leaf in light](docs/switch-lite/leaf-lit.jpg) | ![The same leaf almost black](docs/switch-lite/leaf-dark.jpg) |
+
+*Frames of a phone video, brightened. The leaf above the middle one goes dark, but its outline stays.*
+
+**Proof.** The leaf is still drawn, only its light changes. To save time, plant shaders read one of eight light probes,
+picked from the exact bits of the plant's position. Tree leaves move a little in every frame, so they kept getting
+another probe: in a simulation, in about 70% of frames.
+
+**Fix.** Always taking the strongest probe was not enough (the pictures above are from after that try): a leaf between a
+bright and a dark probe still flipped. `tools/shaders/o2n_probe.py` now blends the probes that matter, about three per
+leaf, and fades each one in and out.
+
+**What did not work.** Turning the wind off. A menu row for it exists, but the wind was not the cause.
+
+### 4. Plants jumping between two positions
+
+| The screen, from a 240 fps phone video | What differs between odd and even game frames |
+|---|---|
+| ![Clover, leaves and rocks](docs/switch-lite/plants-video.jpg) | ![Only the plants light up](docs/switch-lite/plants-difference.jpg) |
+
+**Proof.** The right picture is white where odd and even frames differ. The clover and leaves light up. Rocks, Link and
+the map hardly do. So plants alternate between two states, which wind would not do.
+
+**Cause.** `gpu_flow_half = quarter` updated the map of moving air in one frame of four. The game keeps two copies of that
+map and swaps them every frame, so one copy was never updated, and the plants' positions are read from it.
+
+**Fix.** `gpu_flow_half = off`. To win the time back, the map is still made less often, but the result is now copied into
+the other copy as well (`include/o2n/mapkeep.h`, menu row "Plant air map").
+
+### 5. Spikes in the ground and pink textures
+
+| Texture memory 512 | Texture memory 768, same place |
+|---|---|
+| ![Pointed shapes right of the lantern house](docs/switch-lite/spikes-512.jpg) | ![Flat ground](docs/switch-lite/spikes-768.jpg) |
+
+**Proof.** With 512, textures also turned pink for a moment, and the log shows the game making them again and again:
+
+| Texture memory | Textures made | Data | Most in use |
+|---|---|---|---|
+| 512 | 32,465 | 3,483 MiB | 526 MiB |
+| 768 | 4,753 | 570 MiB | 768 MiB |
+
+The ground is flat here with 768, with 1024 and in the PC version. That 512 causes the spikes is the likely explanation,
+not a proven one: an early run with 768 had spikes in other places.
+
+**Fix.** Keep Texture memory at 768. Going down to 512 freed only about 34 MiB.
+
+### 6. Blurry menus
+
+![Equipment menu at 1280x720](docs/switch-lite/menu-720p.jpg)
+
+**Proof.** Status Monitor shows the menu at 1280x720, while the 3D runs at 512x288. Menus were 960x540 before, and no
+picture of that was kept.
+
+**Fix.** The row "Menu resolution" sets the menu size, and two patches scale the 3D back so that it stays small. The first try
+missed that: the 3D grew to 683x384 and the game fell to 15-20 fps.
+
+### 7. Slow motion and late cutscenes
+
+**Proof.** The game moves its logic forward by a fixed step per frame. The speeds below come from running the patch's code
+with simulated frame times:
+
+| Frame rate | "30 FPS logic: On" | Real time, down to 15 fps | Real time, down to 10 fps |
+|---|---|---|---|
+| 20 fps | 67% speed | 100% | 100% |
+| 12 fps | 40% | 80% | 100% |
+| 10 fps | 33% | 67% | 100% |
+
+**Fix.** `switch-lite/engine-patches/real-time-logic.s` takes the step from the real frame time. The opening movies were
+60 fps videos that fell behind their music. All 26 are now encoded at 30 fps.
+
+### 8. Low frame rate
+
+| First session: 10.8 fps, 614 MHz, 720x405 | Newest session: 28.5 fps, 768 MHz, 512x288 |
+|---|---|
+| ![Status Monitor showing 10.8 fps](docs/switch-lite/speed-first.jpg) | ![Status Monitor showing 28.5 fps](docs/switch-lite/speed-now.jpg) |
+
+*Different places, clocks and resolutions, so this shows how it plays, not what one change is worth.*
+
+**Proof that the GPU is the limit.** Its load is 92 to 97% in most screenshots of normal play, and only its clock changes here:
+
+| Battery: 18.1 fps, 614 MHz | Charger: 24.5 fps, 768 MHz |
+|---|---|
+| ![Bridge on battery](docs/switch-lite/bridge-battery.jpg) | ![Bridge on the charger](docs/switch-lite/bridge-charger.jpg) |
+
+**Fixes and what they gave:**
+
+| Change | Measured |
+|---|---|
+| Faster shader forms (`shaders.fix.pack`) | Same view, 768 MHz: 21.0 to 23.3 fps |
+| Upscaler "Light (soft)" for FSR 1 | 3.6 ms down to about 1.1 ms a frame at 614 MHz |
+| Water ripples | 11 steps down to 3 |
+| Foliage distance Half, fog detail Lower | GPU 36.1 ms a frame, 24-28 fps |
+| Foliage distance Quarter, object detail Lowest | GPU 33.3 ms a frame, 25-29 fps |
+
+The last two rows are walks on different routes. No change was seen in houses or trees.
+
+### 9. Freezes to 4-6 fps
+
+| Just before: 31.0 fps, GPU load 95% | A moment later: 5.7 fps, GPU load 0.6% |
+|---|---|
+| ![Normal speed](docs/switch-lite/stall-before.jpg) | ![The GPU idles](docs/switch-lite/stall-during.jpg) |
+
+**Proof.** The GPU has nothing to do, so this is not graphics. The game's memory is full: 3,283 of 3,285 MB. In this run
+the log counts 5,951 waits for memory and 3,060 reads of packed memory from the SD card, 18.4 seconds in all.
+
+**State.** Not fixed. It comes mostly in the first two minutes after loading. The newest change (`memory_pack_rest`) stops
+the memory cleanup while enough is free. It aims at the smaller hitches in normal play and **has not run on a console yet**.
+
+## What is where
+
+| Path | What |
+|---|---|
+| `src/`, `include/`, `tools/`, `tests/` | Ounce2NX with the changes above |
+| `overlay/` | the in-game settings menu (Ultrahand/Tesla overlay) |
+| `switch-lite/game.ini`, `settings.ini` | the settings in use on the Switch Lite |
+| `switch-lite/SETUP.md` | from your dump to a first boot |
+| `switch-lite/shaders/`, `tools/shaders/` | the list of shaders for the add-on pack, and the shader build tools |
+| `switch-lite/tools/movies_30fps.py` | turns an existing movie pack into one at 30 fps |
+| `switch-lite/engine-patches/` | sources of the added game patches, already in `game.ini` |
+| `docs/switch-lite/` | the pictures in this README |
+| `README-upstream.md` | Ounce2NX's own README |
+
+## Use it
+
+1. Follow [switch-lite/SETUP.md](switch-lite/SETUP.md) until the unmodified release boots.
+2. Build the runtime and the overlay. You need devkitPro with `devkitA64`, `libnx`, `deko3d`, `uam` and the packages
+   listed in [overlay/README.md](overlay/README.md), GNU Make 4 (the `make` of macOS is too old, use `gmake`), and a
+   path without spaces. Run `make shader-tools` first, or the runtime is built without its upscalers:
 
    ```bash
-   chmod +x Ounce2NX-x86_64.AppImage
-   ./Ounce2NX-x86_64.AppImage
+   make -C app FRONT=game DEVKITPRO=/opt/devkitpro
    ```
 
-2. In **Setup**, choose your keys file.
-3. In **Console**, choose how to reach the SD card and test the connection.
-4. In **Games**, open your game and follow its steps: choose the dump,
-   build the title, build the shader pack and the movie pack, copy
-   everything to the console.
-5. On the Switch, install `/switch/ounce2nx/install/<Name>.nsp` with your
-   NSP installer. Then start the game from the home screen.
+   ```bash
+   make -C overlay DEVKITPRO=/opt/devkitpro
+   ```
 
-You can change each game's settings in the **Ounce2NX** app in the homebrew
-menu.
+3. Back up the files you replace, then copy these to the SD card. They belong together: an older runtime or overlay
+   does not accept the new `game.ini`.
 
-To copy the files yourself, see
-[docs/usage.md](docs/usage.md#copying-by-hand).
+   | File | On the SD card |
+   |---|---|
+   | `build/o2n-game.nso` | `/atmosphere/contents/01003B3F305EA000/exefs/main` |
+   | `overlay/ounce2nx.ovl` | `/switch/.overlays/ounce2nx.ovl` |
+   | `switch-lite/game.ini`, `switch-lite/settings.ini` | `/switch/ounce2nx/games/oot-test/` |
 
-## Windows (WSL2)
+   `switch-lite/game.ini` was edited by hand. The profile in `games/oot-test/` does not have all of its choices, so
+   `sdftp.py push-game` would replace it with a smaller one. Copy it again after that command.
 
-Run the AppImage in WSL2 with Ubuntu.
+The overlay needs nx-ovlloader.
 
-- The window needs the OpenGL drivers:
-  `sudo apt install libgl1-mesa-dri`
-- File dialogs need zenity: `sudo apt install zenity`. Without it, you type
-  the path. A Windows path like `D:\switch\prod.keys` works too.
-- Movie re-encoding needs ffmpeg: `sudo apt install ffmpeg`
-- WSL2 gets half of your PC's memory. If a shader pack build runs out of
-  memory, give WSL2 more in WSL Settings and restart it with
-  `wsl --shutdown`.
-- Keep your dump in the Linux file system, for example in your home folder.
-  Reading from `/mnt/c` is slow.
-- USB copying is tested on Linux, not in WSL2.
+## Credits and licences
 
-## Building from source
+- [Ounce2NX](https://github.com/arthur-moebios/Ounce2NX) and its contributors: nearly all of the code here. MIT, see
+  [LICENSE](LICENSE). Based on commit `fc55e6cc092e44a70531d4efe05e242cd65c7188`. Its
+  screenshots of the game, one working note and its GitHub release workflow were left out.
+- [libultrahand](https://github.com/ppkantorski/libultrahand) in `overlay/third_party/`: GPL-2.0, so the **built overlay is
+  GPL-2.0**.
+- [Longshot](https://git.magicbean.dev/MagicBeanDev/Longshot) showed where the game reads some of its values. None of its
+  code is included.
+- Other parts: `third_party/licenses/`.
 
-With devkitPro installed:
-
-```bash
-./scripts/bootstrap.sh
-source scripts/env.sh
-make shader-tools
-make gui
-```
-
-Details in [docs/building.md](docs/building.md). The command line tools are
-in [docs/usage.md](docs/usage.md).
-
-## Documentation
-
-- [docs/gui.md](docs/gui.md): the desktop app
-- [docs/usage.md](docs/usage.md): the command line tools
-- [docs/building.md](docs/building.md): building from source
-- [docs/profile.md](docs/profile.md): game profiles
-- [docs/engine-switches.md](docs/engine-switches.md): GPU and memory
-  switches for a profile
-- [docs/romfs.md](docs/romfs.md): preparing a large game's RomFS
-- [docs/faq.md](docs/faq.md): questions and answers
-- [docs/licences.md](docs/licences.md): third-party licences
-
-## Legal
-
-Only use dumps of games you own, on a console you own.
-
-Ounce2NX contains no game files, keys or Nintendo code. Your keys stay on
-your PC and are only used to pack the title. What you build from your dump
-(titles, shader packs, movie packs) contains game data, so don't share it.
-
-Questions about getting games, keys or dumps will be closed.
-
-Ounce2NX is not affiliated with Nintendo. Nintendo Switch is a trademark of
-Nintendo. Game names belong to their owners.
-
-## Credits
-
-- [traumzip](https://github.com/traumzip): Ounce2NX itself, which this
-  fork builds on; the Zelda port also takes the shader packs' unbuffered
-  reads and the log's larger buffer from 0.1.4
-  ([5afa1fe](https://github.com/traumzip/Ounce2NX/commit/5afa1fe)); since
-  EVT180 main is built on 0.1.5, merged whole, and the Zelda profile uses its
-  `gpu_skip` diagnostic, extended to mesh draws, to leave out the plants (EVT183)
-- [P4rfa1t](https://github.com/P4rfa1t/Ounce2NX): the shader compiler's
-  products by negative constants
-  ([7749df3](https://github.com/P4rfa1t/Ounce2NX/commit/7749df3b493be0c4cd6a09cf1158491cd26d917b)),
-  the exit of shaders that return early
-  ([96ed2e9](https://github.com/P4rfa1t/Ounce2NX/commit/96ed2e95316f6f9708768348a3f32314737e07aa)),
-  and the idea behind the quicker reads by GPU address in mesh shaders
-  ([traumzip/Ounce2NX#60](https://github.com/traumzip/Ounce2NX/pull/60))
-- [nmorgowicz](https://github.com/nmorgowicz/Ounce2NX): the same exit fix,
-  in the form used here
-  ([10db3ac](https://github.com/nmorgowicz/Ounce2NX/commit/10db3ac1bfeb4ff52b1fe8b0212e97b827ad6c77))
-- [ad3333m](https://github.com/ad3333m/Ounce2NX): command memory that ends
-  past its pool
-  ([16b96f3](https://github.com/ad3333m/Ounce2NX/commit/16b96f3158c602ce0ab0befd54eb53b219cd1fc3))
-- [WhiteCoreWebUI](https://github.com/WhiteCoreWebUI): Zelda tests on
-  another Switch 1 and findings used here: the check of depth-only mesh
-  shaders, the mesh shaders missing from the pack, packing at a higher
-  priority when memory is short, and the textures left in the Switch 2's
-  byte order when the game fills them without a flush (EVT178)
-  ([issue #1](https://github.com/arthur-moebios/Ounce2NX/issues/1)); and
-  memory brought in for a thread that faults inside a preemption-free
-  section, outside the exception, packed memory moved to a file on the
-  SD card, and the runtime's own memory left out of what the game is told
-  (EVT199)
-  ([2e96055](https://github.com/WhiteCoreWebUI/Ounce2NX/commit/2e96055))
-- [robbcocco](https://github.com/robbcocco): the IPC buffers a request in
-  flight keeps from memory passes
-  ([49a13ff](https://github.com/robbcocco/Ounce2NX/commit/49a13ff26f120f213f4c6f9da4fd712e0ca11413))
-- [devkitPro](https://devkitpro.org/), [libnx](https://github.com/switchbrew/libnx),
-  deko3d and uam: toolchain, system library and graphics
-- [nxnative](https://github.com/seedds/nxnative): the video decoder
-  protocol, the Switch 2 shader decoder, the shader extractor's design and
-  the CRA archive reader
-- Ryujinx's shader library: shader translation
-- [Atmosphère](https://github.com/Atmosphere-NX/Atmosphere): kernel
-  reference
-- [nx-hbloader](https://github.com/switchbrew/nx-hbloader): how game code is
-  loaded
-- [libvpx](https://chromium.googlesource.com/webm/libvpx): movie decoding
-- [AMD FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR):
-  upscaling, and the edge direction and length formulas of Zelda's resize
-  (EVT165)
-- [Mesa](https://gitlab.freedesktop.org/mesa/mesa)'s NAK compiler,
-  Ryujinx's decoder tables and yuzu's instruction list: the encoding of
-  Maxwell's image atomics (EVT165)
-- Timothy Lottes' FXAA 3.11: the anti-aliasing algorithm
-- [borealis](https://github.com/xfangfang/borealis): the settings app and
-  desktop app UI
-- [hacBrewPack](https://github.com/gayhearts/hacBrewPack) and
-  [Mbed TLS](https://github.com/Mbed-TLS/mbedtls): NSP packing
-- [IBM Plex](https://github.com/IBM/plex), [stb](https://github.com/nothings/stb),
-  [SDL2](https://libsdl.org),
-  [python-build-standalone](https://github.com/astral-sh/python-build-standalone),
-  the [AppImage runtime](https://github.com/AppImage/type2-runtime) and the
-  .NET runtime
-
-Licence texts: [docs/licences.md](docs/licences.md).
-
-## License
-
-MIT, see [LICENSE](LICENSE).
+Not connected with or endorsed by Nintendo.

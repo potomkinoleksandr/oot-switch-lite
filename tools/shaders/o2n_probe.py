@@ -13,6 +13,12 @@ keeps its probe while neither the camera nor the wind changes the weights.
 
 The sums stay as they are, with the picked probe's numbers in all eight places: where the eight probes are equal,
 the results are the same bit for bit, which is what the proof checks.
+
+Two other ways to pick, for plants whose position moves (wind, touch, camera), where such a number changes in
+every frame. None: the probe with the largest weight; a leaf halfway between a lit and a dark probe still goes from
+one to the other. BLEND: the mean of the probes that count, each with its weight less a tenth of the sum of all
+eight, so that a probe is at 0 when it comes in or goes out and the light has no step. That reads some three
+probes a leaf, and one at a time: only the sums are kept.
 """
 import re
 
@@ -23,6 +29,10 @@ _FLAG = re.compile(r"bitfieldExtract\(uint\((temp_\d+)\), 0, 1\)")
 _LOAD = re.compile(r"^LoadMultiRawV4\((temp_\d+), (.+)\)$")
 _LOAD1 = re.compile(r"^LoadMultiRaw\((temp_\d+), (.+)\)$")
 _VEC = re.compile(r"^(?:uintBitsToFloat|int|uint)?\(?gmem_vec\[(\d)\]\)?$")
+
+
+BLEND = "blend"
+_CUT = 0.1  # below 1/8: the largest of eight weights is always over it
 
 
 class Refused(ValueError):
@@ -58,7 +68,7 @@ def one_probe(text, seeds, body="o2n_mesh_body"):
     """(the shader with its probe blocks cut to one probe, {facts}), or a Refused. text: a whole
     shader whose body is `body`(); seeds: expressions of type int that stay the same for a leaf
     (weighted stochastic pick), or None to pick the single probe with the largest weight (deterministic,
-    noise-free for vertex shaders)."""
+    noise-free for vertex shaders), or BLEND."""
     m = re.search(r"^void %s\(\)\n?\s*\{\n(.*?)^\}(?:\n|\Z)" % re.escape(body), text, re.M | re.S)
     if not m:
         raise Refused("no body")
@@ -91,12 +101,12 @@ def one_probe(text, seeds, body="o2n_mesh_body"):
             blocks.append((v, w))
     if not blocks:
         raise Refused("no sum of eight probes' weights")
-    if seeds is not None:
+    if seeds is not None and seeds != BLEND:
         for x in seeds:
             for t in _NAME.findall(x):
                 if t not in count:
                     raise Refused("the seed %s is not the shader's" % t)
-    new, gone, put = {}, set(), {}
+    new, gone, put, funcs = {}, set(), {}, ""
     for b, (total, w) in enumerate(blocks):
         probe = []
         for x in w:
@@ -159,7 +169,10 @@ def one_probe(text, seeds, body="o2n_mesh_body"):
             raise Refused("the block has an end in it")
         sp = " " * deep
         nm = lambda x: "o2n_p%d%s" % (b, x)
-        if seeds is None:
+        if seeds == BLEND:
+            decl += ["    int %s;" % nm("r")]
+            out = []
+        elif seeds is None:
             decl += ["    int %s;" % nm(x) for x in ("k", "i", "b", "a")] + ["    precise float %s;" % nm("c")]
             out = ["%s = %s;" % (nm("k"), probe[0][0]), "%s = %s;" % (nm("c"), w[0])]
             for i in range(1, 8):
@@ -177,6 +190,8 @@ def one_probe(text, seeds, body="o2n_mesh_body"):
                 out += ["%s = %s >= %s ? %s : %s;" % (nm("k"), nm("u"), nm("c"), probe[i][0], nm("k"))]
                 if i < 7:
                     out += ["%s = %s + %s;" % (nm("c"), nm("c"), w[i])]
+        text_of = "\n".join(l for n, l in enumerate(lines) if not re.match(r"^\s*(?:precise )?\w+ temp_\d+;$", l))
+        loop, after, sums_of, given = [], [], [], set()
         for j in js:
             got, more, (x, y, _), a = rows[0, j]
             known = {x: nm("i"), y: nm("b"), a: nm("a")}
@@ -184,9 +199,33 @@ def one_probe(text, seeds, body="o2n_mesh_body"):
             for t in set(_NAME.findall(args)) | set(_NAME.findall(base)):
                 if where.get(t, at) >= at or count.get(t) != 1:
                     raise Refused("%s is not set before the weights" % t)
-            out += ["%s = %s + %d;" % (nm("i"), nm("k"), j), "%s = %s * 16;" % (nm("b"), nm("i")),
-                    "%s = %s + %s;" % (nm("a"), nm("b"), base), "%s = LoadMultiRawV4(%s, %s);" % (got["x"], nm("a"), args)]
-            out += ["%s = %s;" % (got[c], defs[got[c]]) for c in sorted(got) if c != "x"]
+            if seeds == BLEND:
+                loop += ["%s = %s[%s] + %d;" % (nm("i"), nm("k"), nm("n"), j), "%s = %s * 16;" % (nm("b"), nm("i")),
+                         "%s = %s + %s;" % (nm("a"), nm("b"), base), "%s = LoadMultiRawV4(%s, %s);" % (nm("x"), nm("a"), args)]
+                given |= set(_NAME.findall(args)) | set(_NAME.findall(base))
+                for c in sorted(got):
+                    acc = nm("s%d%s" % (j, c))
+                    if c == "x":
+                        # The first number comes as an int: only one that every reader takes as a float can be blended.
+                        ts = [rows[i, j][0]["x"] for i in range(8)]
+                        if not any(len(re.findall(r"\b%s\b" % t, text_of)) > 1 for t in ts):
+                            after += ["%s = 0;" % got[c]]
+                            continue
+                        if any(len(re.findall(r"\b%s\b" % t, text_of)) != 1 + text_of.count("intBitsToFloat(%s)" % t) for t in ts):
+                            raise Refused("row %d has a number that is not a float" % j)
+                        value, back = "intBitsToFloat(%s)" % nm("x"), "floatBitsToInt(%s)"
+                    elif defs[got[c]] != "uintBitsToFloat(gmem_vec[%s])" % c:
+                        raise Refused("row %d has a number that is not a float" % j)
+                    else:
+                        value, back = defs[got[c]], "%s"
+                    sums_of.append(acc)
+                    loop += ["%s += %s * %s;" % (acc, value, nm("c"))]
+                    # Read through its call's result, so that whoever moves the statements keeps their order.
+                    after += ["%s = %s;" % (got[c], back % ("%s(%s, %s)" % (nm("of"), nm("r"), acc)))]
+            else:
+                out += ["%s = %s + %d;" % (nm("i"), nm("k"), j), "%s = %s * 16;" % (nm("b"), nm("i")),
+                        "%s = %s + %s;" % (nm("a"), nm("b"), base), "%s = LoadMultiRawV4(%s, %s);" % (got["x"], nm("a"), args)]
+                out += ["%s = %s;" % (got[c], defs[got[c]]) for c in sorted(got) if c != "x"]
             for i in range(8):
                 g = rows[i, j][0]
                 if set(g) != set(got):
@@ -197,6 +236,30 @@ def one_probe(text, seeds, body="o2n_mesh_body"):
                         raise Refused("row %d of probe %d is of another type" % (j, i))
                     if i:
                         new[t] = got[c]
+        if seeds == BLEND:
+            # In a function of its own: o2n_hidden.py takes no loop in the body.
+            kind = {t: d for d, t in re.findall(r"^    (?:precise )?(\w+) (temp_\d+);$", m[1], re.M)}
+            if not given <= set(kind):
+                raise Refused("%s has no declaration" % sorted(given - set(kind)))
+            given = sorted(given)
+            f = ["// Ounce2NX (tools/shaders/o2n_probe.py): the light probes that count, blended."]
+            f += ["float %s = 0.0;" % x for x in sums_of]
+            f += ["float %s(int r, float v)" % nm("of"), "{", "    return v;", "}", ""]
+            f += ["int %s(%s)" % (nm("sum"), ", ".join(["int k%d" % i for i in range(8)] + ["float w%d" % i for i in range(8)] +
+                                                       ["%s %s" % (kind[t], t) for t in given])), "{"]
+            f += ["    int %s[8] = int[8](%s);" % (nm("k"), ", ".join("k%d" % i for i in range(8))),
+                  "    float %s = (%s) * %s, %s = 0.0;" % (nm("c"), " + ".join("w%d" % i for i in range(8)), _CUT, nm("s")),
+                  "    float %s[8] = float[8](%s);" % (nm("w"), ", ".join("w%d - %s" % (i, nm("c")) for i in range(8))),
+                  "    int %s = 0, %s;" % (nm("m"), ", ".join(nm(x) for x in ("n", "i", "b", "a", "x")))]
+            f += ["    %s |= %s[%d] > 0.0 ? %d : 0;" % (nm("m"), nm("w"), i, 1 << i) for i in range(8)]
+            f += ["    if (%s == 0)" % nm("m"), "    {", "        %s = 1;" % nm("m"), "        %s[0] = 1.0;" % nm("w"), "    }"]
+            f += ["    %s = 0.0;" % x for x in sums_of]
+            f += ["    for (; %s != 0; %s &= %s - 1)" % ((nm("m"),) * 3), "    {"]
+            f += ["        " + l for l in ["%s = findLSB(%s);" % (nm("n"), nm("m")), "%s = %s[%s];" % (nm("c"), nm("w"), nm("n")),
+                                           "%s += %s;" % (nm("s"), nm("c"))] + loop]
+            f += ["    }", "    %s = 1.0 / %s;" % (nm("s"), nm("s"))] + ["    %s *= %s;" % (x, nm("s")) for x in sums_of] + ["    return 0;", "}", "", ""]
+            funcs += "\n".join(f)
+            out += ["%s = %s(%s);" % (nm("r"), nm("sum"), ", ".join([p[0] for p in probe] + w + given))] + after
         # Nothing may read a row before its new place.
         vals = {t for g, *_ in rows.values() for t in g.values()}
         for n in range(at):
@@ -210,4 +273,4 @@ def one_probe(text, seeds, body="o2n_mesh_body"):
             continue
         # The declarations of the names that are gone stay: unused.
         body.append(l if re.match(r"^\s*(?:precise )?\w+ temp_\d+;$", l) else _NAME.sub(lambda t: new.get(t[0], t[0]), l))
-    return text[:m.start(1)] + "\n".join(body) + text[m.end(1):], {"probe blocks": len(blocks), "reads left out": len(gone)}
+    return text[:m.start()] + funcs + text[m.start():m.start(1)] + "\n".join(body) + text[m.end(1):], {"probe blocks": len(blocks), "reads left out": len(gone)}

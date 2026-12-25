@@ -12,6 +12,7 @@
 #include "o2n/ipc.h"
 #include "o2n/log.h"
 #include "o2n/modeplan.h"
+#include "o2n/reclaim.h"
 #include "o2n/upscale.h"
 #include "o2n/util.h"
 
@@ -163,19 +164,95 @@ void o2n_modeprof_init(const O2nGameInfo *gi, const O2nConfig *base, const O2nCo
     __atomic_store_n(&g_mp.on, any_section(base), __ATOMIC_RELEASE);
 }
 
+/* --- settings.ini changed while the game runs (an overlay's save) ---------- */
+
+static char g_watch[O2N_PATH_MAX + 32];
+static bool g_watch_on;       /* the path and the hash are set (the supervisor may run by then) */
+static uint64_t g_watch_hash; /* the text in effect */
+static uint64_t g_watch_seen; /* a new text seen once, or 0 */
+static O2nConfig g_new;       /* the supervisor's until g_new_ready, then the poll's */
+static bool g_new_ready;
+
+/* FNV-1a of the file's text; 0 when it cannot be read or is empty (a save
+   replaces the file: it is gone for a moment). */
+static uint64_t watch_hash(void)
+{
+    FILE *f = fopen(g_watch, "rb");
+    if (!f) {
+        return 0;
+    }
+    uint64_t h = 14695981039346656037ull;
+    size_t total = 0, n;
+    unsigned char b[512];
+    while ((n = fread(b, 1, sizeof(b), f)) > 0) {
+        for (size_t i = 0; i < n; i++) {
+            h = (h ^ b[i]) * 1099511628211ull;
+        }
+        total += n;
+    }
+    bool bad = ferror(f) != 0;
+    fclose(f);
+    return bad || !total ? 0 : h ? h : 1;
+}
+
+void o2n_modeprof_watch(const char *path)
+{
+    o2n_strlcpy(g_watch, path, sizeof(g_watch));
+    g_watch_hash = watch_hash();
+    __atomic_store_n(&g_watch_on, true, __ATOMIC_RELEASE);
+}
+
+void o2n_modeprof_settings_tick(void)
+{
+    static uint64_t last;
+    if (!__atomic_load_n(&g_watch_on, __ATOMIC_ACQUIRE) ||
+        __atomic_load_n(&g_new_ready, __ATOMIC_ACQUIRE)) {
+        return;
+    }
+    uint64_t now = armGetSystemTick();
+    if (last && armTicksToNs(now - last) < (g_watch_seen ? 200000000ull : 1000000000ull)) {
+        return;
+    }
+    last = now;
+    uint64_t h = watch_hash();
+    if (!h || h == g_watch_hash) {
+        g_watch_seen = 0;
+        return;
+    }
+    if (h != g_watch_seen) {
+        g_watch_seen = h; /* looked at again shortly: the save may go on */
+        return;
+    }
+    o2n_config_load(&g_new, g_watch);
+    if (watch_hash() != h) {
+        g_watch_seen = 0;
+        return;
+    }
+    g_watch_hash = h;
+    g_watch_seen = 0;
+    o2n_config_game_defaults(&g_new, g_mp.gi);
+    __atomic_store_n(&g_new_ready, true, __ATOMIC_RELEASE);
+}
+
 void o2n_modeprof_poll(void)
 {
-    if (!__atomic_load_n(&g_mp.on, __ATOMIC_ACQUIRE)) {
+    const bool changed = __atomic_load_n(&g_new_ready, __ATOMIC_ACQUIRE);
+    const bool on = __atomic_load_n(&g_mp.on, __ATOMIC_ACQUIRE);
+    if (!on && !changed) {
         return;
     }
     int real = o2n_ipc_real_operation_mode();
     int charger = __atomic_load_n(&g_charger, __ATOMIC_ACQUIRE);
-    if (real < 0) {
+    if (real < 0 && !changed) {
         return;
     }
-    uint32_t mode = o2n_mode_profile(real, charger);
-    if (mode == g_mp.mode) {
+    uint32_t mode = on && real >= 0 ? o2n_mode_profile(real, charger) : g_mp.mode;
+    if (mode == g_mp.mode && !changed) {
         return;
+    }
+    if (changed) {
+        g_mp.base = g_new;
+        __atomic_store_n(&g_new_ready, false, __ATOMIC_RELEASE);
     }
     const O2nGameInfo *gi = g_mp.gi;
     o2n_config_for_mode(&g_mp.base, mode, &s_want);
@@ -203,6 +280,22 @@ void o2n_modeprof_poll(void)
         } else {
             o2n_text_add(&live, "fps_limit off");
         }
+    }
+    O2nLightSwitches ll, lc;
+    o2n_light_switches(gi, l, &ll);
+    o2n_light_switches(gi, c, &lc);
+    if (ll.fog_light_half != lc.fog_light_half) {
+        o2n_nvn_set_fog_light_half(ll.fog_light_half ? 1u << ll.fog_light_half : 0);
+    }
+    if (ll.flow_keep != lc.flow_keep || ll.mist_keep != lc.mist_keep ||
+        ll.ripple_steps != lc.ripple_steps) {
+        o2n_nvn_set_map_keep(1u << ll.flow_keep, 1u << ll.mist_keep, ll.ripple_steps);
+    }
+    if (ll.pack_rest_mib != lc.pack_rest_mib) {
+        o2n_reclaim_set_rest(ll.pack_rest_mib);
+    }
+    if (ll.wind != lc.wind) {
+        o2n_nvn_set_wind(gi->wind_set, ll.wind);
     }
     uint32_t pu = o2n_present_upscale(gi, l), su = o2n_scene_upscale(gi, l);
     if (pu != o2n_present_upscale(gi, c)) {
@@ -237,8 +330,8 @@ void o2n_modeprof_poll(void)
     g_mp.mode = mode;
     char chain[160];
     chain_text(&g_mp.base, mode, chain, sizeof(chain));
-    O2N_INFO("mode profile: %s (console %s, %s): %s; live: %s; at the next start in this "
+    O2N_INFO("mode profile: %s%s (console %s, %s): %s; live: %s; at the next start in this "
              "profile: %s",
-             o2n_mode_name(mode), real == 1 ? "docked" : "handheld", charger_text(charger), chain,
+             changed ? "settings.ini changed: " : "", o2n_mode_name(mode), real == 1 ? "docked" : "handheld", charger_text(charger), chain,
              live.items ? live.t : "nothing changes", later[0] ? later : "nothing");
 }

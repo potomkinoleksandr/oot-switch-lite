@@ -2,6 +2,8 @@
 # GPU keeps 512 a lane for all the groups of 32 threads that wait on memory at once, so a shader of 255
 # has two such groups and one of 80 six. 80: the plants of the Sacred Forest Meadow; 128: the others
 # that took more.
+# Not capped: 1ee364daebfc8370 and 9df44c8828b2f3db, which the card's fix pack has had since before the
+# caps of EVT179 in their form without one (188 registers, no spills; at 128 they spill 432 bytes a thread).
 3439aaa071d868ae 80
 4c7d6be5a7717c8d 80
 604134a5262ff670 80
@@ -39,7 +41,6 @@ fed302d791a4ba43 80
 1e2520a32e076bd2 128
 1e7f9b2f1685167c 128
 1eca6967d28032d5 128
-1ee364daebfc8370 128
 1f2fb1156a7a57f1 128
 239b20dbdcb90cba 128
 2411f8a355e6e36c 128
@@ -123,7 +124,6 @@ fed302d791a4ba43 80
 9a10ac0a0ad0f600 128
 9b11e51ca22b3608 128
 9df3c6c01fec0193 128
-9df44c8828b2f3db 128
 9e87b99629b799e8 128
 9ecd96cec34c7315 128
 9f5021f2e5ee4c88 128

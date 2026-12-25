@@ -12,8 +12,16 @@
    gpu_skip line of its own. */
 static bool option_has_effect(const O2nGameInfo *gi, uint32_t k)
 {
-    if (gi->max_aniso_opt[k] || (gi->scene_fxaa && gi->scene_fxaa_opt == k + 1)) {
+    if (gi->max_aniso_opt[k] || (gi->scene_fxaa && gi->scene_fxaa_opt == k + 1) ||
+        gi->l2_wait_opt[k] || gi->fog_light_half_opt[k] || gi->wind_opt[k] ||
+        gi->flow_keep_opt[k] || gi->mist_keep_opt[k] || gi->ripple_steps_opt[k] ||
+        gi->memory_pack_rest_opt[k]) {
         return true;
+    }
+    for (uint32_t i = 0; i < gi->barrier_l2_opts; i++) {
+        if (gi->barrier_l2_opt[i].option == k + 1) {
+            return true;
+        }
     }
     for (uint32_t i = 0; i < gi->patch_count; i++) {
         if (gi->patch[i].option == k + 1) {
@@ -353,8 +361,14 @@ void o2n_upscale_note(const O2nGameInfo *gi, const O2nConfig *cfg, char *out, si
                      O2N_OUTPUT_HEIGHT);
     } else if (rt == O2N_UP_SHARP) {
         o2n_strlcpy(out, "Lighter than FSR 1", outsz);
+    } else if (rt == O2N_UP_SHARP_SOFT) {
+        o2n_strlcpy(out, "Lightest, gentle sharpening", outsz);
     } else if (rt == O2N_UP_FSR1) {
         o2n_strlcpy(out, "Sharpest, heaviest", outsz);
+    } else if (rt == O2N_UP_FSR1_SOFT) {
+        o2n_strlcpy(out, "FSR 1 with gentle sharpening", outsz);
+    } else if (rt == O2N_UP_FSR1_SMOOTH) {
+        o2n_strlcpy(out, "FSR 1 without sharpening", outsz);
     } else if (k < 0 && full && sc.dyn) {
         o2n_strlcpy(out, "Drops get a plain stretch", outsz);
     } else if (k < 0 && full && gi->upscale_always) {

@@ -148,6 +148,11 @@
       "id": "a34302cfaa10b644",
       "what": "a pixel shader with '#pragma o2n_omap 0x00000000' (emitted by the translator when the Switch 2 header's omap_target is 0, e.g. a discard-only depth pass or an atomic/imageStore-only shader) keeps omap_target = 0 instead of uam's numColourResults == 0 fallback setting RT0 = 0xf (which wrote uninitialized registers into a still-bound colour target, causing neon/white sky bands in Zelda: Ocarina of Time). Shaders without #pragma o2n_omap compile as before",
       "rule": [{"glsl": "o2n_omap"}]
+    },
+    {
+      "id": "0db9ba44f537de19",
+      "what": "with O2N_UAM_RAW_SCALAR set in its environment, uam loads o2nGlobalLoad2/3/4 one 32-bit word a channel, as before ce2cf37fe60d815e (tools/shaders/o2n_variants.py compiles a shader that spills that way too and keeps the cheaper module: under a register cap the wide loads can spill more). Without it every shader compiles as before",
+      "rule": []
     }
   ]
 }

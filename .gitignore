@@ -69,3 +69,10 @@ crash_*.txt
 *.core
 core
 !core/
+
+# This repository: packs and images made from a game, and the built overlay
+*.pack
+*.o2n-image/
+*.ovl
+overlay/build/
+overlay/out/

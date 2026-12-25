@@ -33,6 +33,7 @@ def shader(rows=3,late=False,extra=''):
             v='uintBitsToFloat(gmem_vec[1])' if late and i==7 and j==rows else 'temp_%d'%(1000+100*i+10*j+1)
             e='fma(%s, temp_%d, %s)'%(v,30+i,e)
         L+=['    temp_%d = temp_40 * %s;'%(40+j,e)]
+    L=['    int temp_2;','    int temp_3;']+L
     return 'uint x;\nvoid o2n_mesh_body()\n{\n'+'\n'.join(L)+'\n}\nvoid main()\n{\n}\n'
 
 
@@ -77,14 +78,37 @@ class OneProbe(unittest.TestCase):
             op.one_probe(base,['temp_999999'])
 
     def test_zeldas_lists(self):
-        p=mb.key_list(ROOT/'games/oot-test/one-probe.txt',lambda v:[x.strip() for x in v.split(';')])
+        p=mb.probe_list(ROOT/'games/oot-test/one-probe.txt')
         r=mb.key_list(ROOT/'games/oot-test/maxregs.txt',int)
         self.assertEqual(len(p),8)
-        self.assertTrue(all(v for v in p.values()))
+        self.assertTrue(all(v is None or v for v in p.values()))
+        # Their positions move with the wind: no seed of them stays.
+        for k in ('fed302d791a4ba43','604134a5262ff670','4c7d6be5a7717c8d'):
+            self.assertEqual(p[k],op.BLEND)
         self.assertTrue(all(64<=v<=128 for v in r.values()))
         self.assertTrue(set(p)<=set(r))
         hidden=mb.hidden_list(ROOT/'games/oot-test/hidden-mesh.txt')
         self.assertTrue(set(hidden)<=set(p))
+
+    def test_blend_reads_the_probes_that_count_one_at_a_time(self):
+        t,f=op.one_probe(shader(),op.BLEND)
+        self.assertEqual(f['probe blocks'],1)
+        head,body=t.split('void o2n_mesh_body()')
+        self.assertEqual(head.count('LoadMultiRawV4('),3) # one probe's rows, in the loop
+        self.assertNotIn('LoadMultiRawV4(',body)
+        self.assertNotIn('for (',body) # o2n_hidden.py takes no loop there
+        call=re.search(r'o2n_p0r = o2n_p0sum\((.+)\);',body)[1].split(', ')
+        self.assertEqual([int(x[5:])-10 for x in call[:8]],[int(x[5:])-30 for x in call[8:16]])
+        self.assertEqual({int(x[5:])-10 for x in call[:8]},set(range(8)))
+        self.assertEqual(call[16:],['temp_2','temp_3'])
+        for j in (41,42,43):
+            s=re.search(r'temp_%d = (.+);'%j,body)[1]
+            used=set(re.findall(r'temp_\d+',s))-{'temp_40'}-{'temp_%d'%(30+i) for i in range(8)}
+            self.assertEqual(len(used),1,s)
+            self.assertLess(body.index(' %s = o2n_p0of(o2n_p0r, '%used.pop()),body.index('temp_%d = '%j))
+        # A number that some reader takes as an int cannot be blended.
+        with self.assertRaises(op.Refused):
+            op.one_probe(shader(extra='    temp_6 = temp_1010 & 1;'),op.BLEND)
 
     def test_dominant_probe_in_main_needs_no_seeds(self):
         vs = shader().replace('void o2n_mesh_body()', 'void main()').replace('void main()\n{\n}\n', '')

@@ -30,7 +30,7 @@
 #define O2N_PROBE_SLOTS (O2N_PROBE_MAX + 4)
 /* Option sets (game.ini "option" lines): how many, and the longest name and
    label (bytes with the terminator). */
-#define O2N_OPTION_MAX 48
+#define O2N_OPTION_MAX 64
 #define O2N_OPTION_NAME_MAX 16
 #define O2N_OPTION_LABEL_MAX 64
 #define O2N_OPTION_NOTE_MAX 96
@@ -481,6 +481,8 @@ enum {
 };
 /* The compute shaders gpu_barrier_l2 = compute may name. */
 #define O2N_BARRIER_L2_KEYS_MAX 8u
+/* Its lines that hold for one option (@<option>). */
+#define O2N_BARRIER_L2_OPT_MAX 8u
 enum { O2N_BIND_CACHE_OFF = 0, O2N_BIND_CACHE_ON = 1, O2N_BIND_CACHE_ALTERNATE = 2 };
 enum { O2N_GS_FOLD_OFF = 0, O2N_GS_FOLD_ON = 1, O2N_GS_FOLD_ALTERNATE = 2 };
 enum { O2N_LOCK_SPIN_OFF = 0, O2N_LOCK_SPIN_ON = 1, O2N_LOCK_SPIN_ALTERNATE = 2 };
@@ -732,6 +734,38 @@ typedef struct {
     uint32_t barrier_l2_nkeys;
     uint64_t barrier_l2_keys[O2N_BARRIER_L2_KEYS_MAX];
     uint32_t barrier_l2_bad_line;
+    /* gpu_barrier_l2, gpu_l2_wait and gpu_fog_light_half also take an
+       "@<option> " prefix (an option declared above): the line holds only
+       while that option is on, and then in place of the plain line. The
+       values are kept here and o2n_light_switches picks at the boot. */
+    struct {
+        uint8_t option; /* index + 1 */
+        uint8_t mode;   /* O2N_BARRIER_L2_* */
+        uint8_t nkeys;
+        uint64_t keys[O2N_BARRIER_L2_KEYS_MAX];
+    } barrier_l2_opt[O2N_BARRIER_L2_OPT_MAX];
+    uint32_t barrier_l2_opts;
+    uint8_t l2_wait_opt[O2N_OPTION_MAX];        /* l2_wait + 1, 0: no line */
+    uint8_t fog_light_half_opt[O2N_OPTION_MAX]; /* fog_light_half + 1, 0: no line */
+    /* gpu_wind = [@<option>] <0 to 100> (100): the strongest wind Zelda's
+       plants get, in percent (o2n/wind.h): at 30 or less their leaves do not
+       flutter, at 0 they stand still. Lines with an option hold in place of
+       the plain one while it is on. wind_set: any line; an invalid one sets
+       queue_bad_line. */
+    bool wind_set;
+    uint32_t wind;                    /* the plain line's, or 100 */
+    uint8_t wind_opt[O2N_OPTION_MAX]; /* the percentage + 1, 0: no line */
+    /* gpu_flow_keep, gpu_mist_keep = [@<option>] off | half | quarter (off):
+       Zelda's map of the air's velocity, and that of the low mist, made in
+       every other frame or one of four, and copied in the others (nvn_dk.c,
+       o2n/mapkeep.h): the power of two of the frames. The mist's only while
+       gpu_skip leaves out what shows it. gpu_ripple_steps = [@<option>] all |
+       1 to 63 (all): the most steps a frame of its ripples on water; 0 all.
+       Lines with an option hold in place of the plain one while it is on; an
+       invalid one sets queue_bad_line. */
+    uint32_t flow_keep, mist_keep, ripple_steps;
+    uint8_t flow_keep_opt[O2N_OPTION_MAX], mist_keep_opt[O2N_OPTION_MAX]; /* + 1, 0: no line */
+    uint8_t ripple_steps_opt[O2N_OPTION_MAX];                             /* + 1, 0: no line */
     /* gpu_bind_cache = off | on | alternate: whether a draw sends only the
        graphics bindings (uniform and storage buffers, textures, images)
        that changed since its queue last sent them, adjacent slots in one
@@ -1265,6 +1299,12 @@ typedef struct {
        the old limits (o2n/cardwhen.h). 0: ahead of need, at any time. An
        invalid line sets memory_warp_bad_line. */
     uint32_t memory_pack_card_below_mib;
+    /* memory_pack_rest = [@<option>] <MiB>, 0 or 96..512 (0): in play nothing is
+       packed and no reclaim pass runs while that much is free (o2n/packrest.h).
+       A line with an option holds in place of the plain one while it is on; an
+       invalid one sets memory_warp_bad_line. */
+    uint32_t memory_pack_rest_mib;
+    uint16_t memory_pack_rest_opt[O2N_OPTION_MAX]; /* + 1, 0: no line */
     /* memory_pack_card_piece_kib = <KiB>, 0 or 64..2048 in steps of 64 (512):
        a write of that file goes in pieces of this size, and before each piece
        after the first it waits while the SD card's reads are in flight, 25 ms
@@ -1693,6 +1733,16 @@ const char *o2n_language(const O2nGameInfo *gi, const O2nConfig *cfg, const char
    follows cfg's upscaling instead (o2n_upscaling_member; with none, the
    plain member), and *chosen says whether upscaling is set. */
 bool o2n_option_on(const O2nGameInfo *gi, const O2nConfig *cfg, uint32_t k, bool *chosen);
+
+/* gpu_barrier_l2, gpu_l2_wait and gpu_fog_light_half as they hold with these
+   settings: the plain lines, or those of the options that are on. */
+typedef struct {
+    uint32_t barrier_l2, nkeys, l2_wait, fog_light_half, wind;
+    uint32_t flow_keep, mist_keep, ripple_steps;
+    uint32_t pack_rest_mib;
+    uint64_t keys[O2N_BARRIER_L2_KEYS_MAX];
+} O2nLightSwitches;
+void o2n_light_switches(const O2nGameInfo *gi, const O2nConfig *cfg, O2nLightSwitches *out);
 /* The length of name's group ("res" in "res:720"), 0 if it has none. */
 size_t o2n_option_group_len(const char *name);
 /* True if a and b are members of the same group. */

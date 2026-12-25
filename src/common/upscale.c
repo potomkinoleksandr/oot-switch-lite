@@ -2,8 +2,11 @@
 
 #include <string.h>
 
-static const char *const k_name[O2N_UP_COUNT] = {"", "sharp", "fsr1"};
-static const char *const k_label[O2N_UP_COUNT] = {"None", "Bilinear + sharpening", "FSR 1"};
+static const char *const k_name[O2N_UP_COUNT] = {"", "sharp", "fsr1", "fsr1_soft", "fsr1_smooth",
+                                                  "sharp_soft"};
+static const char *const k_label[O2N_UP_COUNT] = {"None", "Bilinear + sharpening", "FSR 1",
+                                                   "FSR 1 (soft)", "FSR 1 (smooth)",
+                                                   "Light (soft)"};
 
 const char *o2n_up_name(uint32_t mode)
 {
@@ -18,11 +21,28 @@ const char *o2n_up_label(uint32_t mode)
 const char *o2n_up_passes(uint32_t mode, bool fxaa)
 {
     static const char *const k_fxaa[O2N_UP_COUNT] = {"FXAA + Bilinear",
-                                                      "FXAA + Bilinear + sharpening", "FXAA + FSR 1"};
+                                                      "FXAA + Bilinear + sharpening", "FXAA + FSR 1",
+                                                      "FXAA + FSR 1 (soft)",
+                                                      "FXAA + FSR 1 (smooth)",
+                                                      "FXAA + Light (soft)"};
     if (!fxaa) {
         return o2n_up_label(mode);
     }
     return mode < O2N_UP_COUNT ? k_fxaa[mode] : k_fxaa[0];
+}
+
+bool o2n_up_is_fsr1(uint32_t mode)
+{
+    return mode == O2N_UP_FSR1 || mode == O2N_UP_FSR1_SOFT || mode == O2N_UP_FSR1_SMOOTH;
+}
+
+float o2n_up_strength(uint32_t mode)
+{
+    return mode == O2N_UP_SHARP       ? O2N_UP_SHARP_STRENGTH
+           : mode == O2N_UP_FSR1      ? O2N_UP_FSR1_STRENGTH
+           : mode == O2N_UP_FSR1_SOFT ? O2N_UP_FSR1_SOFT_STRENGTH
+           : mode == O2N_UP_SHARP_SOFT ? O2N_UP_FSR1_SOFT_STRENGTH
+                                      : 0.0f;
 }
 
 uint32_t o2n_up_from_name(const char *name)

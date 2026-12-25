@@ -1681,6 +1681,8 @@ static void supervise(Handle game_thread)
         SUP_STEP("diagnostic file", o2n_diagfile_tick());
         /* The charger, for the mode profiles (a psm call once a second). */
         SUP_STEP("charger", o2n_modeprof_charger_tick());
+        /* settings.ini saved by an overlay: a small read once a second. */
+        SUP_STEP("settings", o2n_modeprof_settings_tick());
         g_o2n_step = "status";
         if (armTicksToNs(armGetSystemTick() - last) >= STATUS_EVERY_NS) {
             last = armGetSystemTick();
@@ -2330,7 +2332,9 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     }
     if (gi->queue_bad_line) {
         FAIL("%s line %u: gpu_fog_grid must be off, %u to %u or alternate, gpu_queue_times "
-             "on or off, gpu_flow_half and gpu_fog_light_half off, on or quarter",
+             "on or off, gpu_flow_half and gpu_fog_light_half off, on or quarter, gpu_wind 0 to "
+             "100, gpu_flow_keep and gpu_mist_keep off, half or quarter, gpu_ripple_steps all or "
+             "1 to 63",
              O2N_GAME_INFO_NAME, gi->queue_bad_line, O2N_FOG_GRID_MIN, O2N_FOG_GRID_MAX);
     }
     if (gi->draw_timing_bad_line) {
@@ -2411,6 +2415,7 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     if (gi->memory_warp_bad_line) {
         FAIL("%s line %u: memory_pack_card must be MiB, 0 or 64 to 1024, memory_pack_burst on, "
              "off, urgent or auto, memory_oom_wait seconds, 0 to 120, memory_pack_card_below MiB, 0 or 96 to 1024, "
+             "memory_pack_rest MiB, 0 or 96 to 512, "
              "memory_pack_card_piece_kib KiB, 0 or 64 to 2048 in steps of 64, "
              "memory_pack_card_layout log or scatter, memory_pack_card_read page or blob, "
              "memory_pack_card_readahead pages, 0 to 15, memory_pack_card_warm on or off",
@@ -3235,7 +3240,9 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     }
     o2n_stall_set_samples(gi->stall_sample_s[0], gi->stall_sample_s[1]);
     o2n_nvn_set_discard_pool(gi->nvn_discard_pool);
-    o2n_nvn_set_barrier_l2(gi->barrier_l2, gi->barrier_l2_keys, gi->barrier_l2_nkeys);
+    O2nLightSwitches ls;
+    o2n_light_switches(gi, cfg, &ls); /* with the options that are on */
+    o2n_nvn_set_barrier_l2(ls.barrier_l2, ls.keys, ls.nkeys);
     o2n_nvn_set_bind_cache(gi->bind_cache);
     if (gi->bind_cache != O2N_BIND_CACHE_OFF) {
         O2N_INFO("%s: draws send only the graphics bindings that changed%s (gpu_bind_cache %s)",
@@ -3441,10 +3448,21 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     o2n_nvn_set_fog_grid(gi->fog_grid, gi->fog_grid_alternate != 0);
     o2n_nvn_set_queue_times(gi->queue_times != 0);
     o2n_nvn_set_flow_half(gi->flow_half ? 1u << gi->flow_half : 0);
-    o2n_nvn_set_fog_light_half(gi->fog_light_half ? 1u << gi->fog_light_half : 0);
-    if (gi->fog_light_half) {
+    o2n_nvn_set_fog_light_half(ls.fog_light_half ? 1u << ls.fog_light_half : 0);
+    o2n_nvn_set_map_keep(1u << ls.flow_keep, 1u << ls.mist_keep, ls.ripple_steps);
+    if (ls.flow_keep || ls.mist_keep || ls.ripple_steps) {
+        O2N_INFO("%s: the air's velocity is made in one frame of %u and the low mist in one of %u, "
+                 "copied in the others; at most %u ripple steps a frame, 0 all (gpu_flow_keep, "
+                 "gpu_mist_keep, gpu_ripple_steps)",
+                 O2N_GAME_INFO_NAME, 1u << ls.flow_keep, 1u << ls.mist_keep, ls.ripple_steps);
+    }
+    o2n_nvn_set_wind(gi->wind_set, ls.wind);
+    if (gi->wind_set) {
+        O2N_INFO("%s: the plants' wind is at most %u %% (gpu_wind)", O2N_GAME_INFO_NAME, ls.wind);
+    }
+    if (ls.fog_light_half) {
         O2N_INFO("%s: the fog's light step runs in one frame of %u (gpu_fog_light_half)",
-                 O2N_GAME_INFO_NAME, 1u << gi->fog_light_half);
+                 O2N_GAME_INFO_NAME, 1u << ls.fog_light_half);
     }
     if (gi->flow_half) {
         O2N_INFO("%s: the low mist's velocity is made in one frame of %u (gpu_flow_half)",
@@ -3748,10 +3766,10 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         O2N_INFO("%s: gpu_zcull: %s", O2N_GAME_INFO_NAME,
                  gi->zcull == 1 ? "only the game's first queue has zcull" : "no game queue has zcull");
     }
-    if (gi->l2_wait) {
-        o2n_nvn_set_l2_wait(gi->l2_wait);
+    if (ls.l2_wait) {
+        o2n_nvn_set_l2_wait(ls.l2_wait);
         O2N_INFO("%s: gpu_l2_wait: SetReference before L2 cache flushes in lists%s",
-                 O2N_GAME_INFO_NAME, gi->l2_wait & 2 ? " and at list ends" : "");
+                 O2N_GAME_INFO_NAME, ls.l2_wait & 2 ? " and at list ends" : "");
     }
     if (gi->list_split_off) {
         o2n_nvn_set_list_split(false);
@@ -3821,30 +3839,30 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
                  O2N_GAME_INFO_NAME, aniso, aniso_opt ? ", option " : "",
                  aniso_opt ? aniso_opt : "");
     }
-    if (gi->barrier_l2 == O2N_BARRIER_L2_COMPUTE) {
+    if (ls.barrier_l2 == O2N_BARRIER_L2_COMPUTE) {
         char keys[O2N_BARRIER_L2_KEYS_MAX * 17 + 1];
         size_t at = 0;
         keys[0] = 0;
-        for (uint32_t i = 0; i < gi->barrier_l2_nkeys && at + 18 <= sizeof(keys); i++) {
+        for (uint32_t i = 0; i < ls.nkeys && at + 18 <= sizeof(keys); i++) {
             at += (size_t)snprintf(keys + at, sizeof(keys) - at, " %016lx",
-                                   (unsigned long)gi->barrier_l2_keys[i]);
+                                   (unsigned long)ls.keys[i]);
         }
         O2N_INFO("%s: the first game barrier that invalidates texture or shader caches after a "
                  "dispatch of %s on its queue waits for the GPU and flushes the L2 cache "
                  "(gpu_barrier_l2 compute%s)",
                  O2N_GAME_INFO_NAME,
-                 gi->barrier_l2_nkeys ? "a listed compute shader" : "any compute shader", keys);
-    } else if (gi->barrier_l2 == O2N_BARRIER_L2_WAITS) {
+                 ls.nkeys ? "a listed compute shader" : "any compute shader", keys);
+    } else if (ls.barrier_l2 == O2N_BARRIER_L2_WAITS) {
         O2N_INFO("%s: the first game barrier that invalidates texture or shader caches after a "
                  "wait for an event or sync on its queue waits for the GPU and flushes the L2 "
                  "cache (gpu_barrier_l2 waits)",
                  O2N_GAME_INFO_NAME);
-    } else if (gi->barrier_l2 != O2N_BARRIER_L2_OFF) {
+    } else if (ls.barrier_l2 != O2N_BARRIER_L2_OFF) {
         O2N_INFO("%s: game barriers that invalidate texture or shader caches also flush the "
                  "GPU's L2 cache%s (gpu_barrier_l2 %s)",
                  O2N_GAME_INFO_NAME,
-                 gi->barrier_l2 == O2N_BARRIER_L2_ON ? "" : ", in turns (alternate)",
-                 gi->barrier_l2 == O2N_BARRIER_L2_ON ? "on" : "alternate");
+                 ls.barrier_l2 == O2N_BARRIER_L2_ON ? "" : ", in turns (alternate)",
+                 ls.barrier_l2 == O2N_BARRIER_L2_ON ? "on" : "alternate");
     }
     if (gi->nvn_discard_pool) {
         O2N_INFO("%s: NVN pool %u discards textures that are not render targets (a diagnostic: "
@@ -4008,6 +4026,14 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
                              gi->memory_pack_card_readahead, gi->memory_pack_card_warm);
         o2n_reclaim_set_burst(gi->memory_pack_burst);
         o2n_reclaim_set_card_below(gi->memory_pack_card_below_mib);
+        {
+            O2nLightSwitches rs;
+            o2n_light_switches(gi, cfg, &rs);
+            o2n_reclaim_set_rest(rs.pack_rest_mib);
+            O2N_INFO("%s: memory_pack_rest %u MiB%s", O2N_GAME_INFO_NAME, rs.pack_rest_mib,
+                     rs.pack_rest_mib ? " (in play nothing is packed while that much is free)"
+                                      : " (packing never rests)");
+        }
         /* The fork's memory paths (LZ4 packing, memory_pack_card,
            memory_oom_wait) and upstream's heap aliases and critical-section
            fault helpers exclude each other. The aliases show the heap from
@@ -4158,6 +4184,11 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     g_o2n_gfx.diagnostics = cfg->diagnostics;
     /* Before the service thread, which polls it at each present. */
     o2n_modeprof_init(gi, base_cfg, cfg, boot_mode);
+    {
+        char ini[O2N_PATH_MAX + 32];
+        snprintf(ini, sizeof(ini), "%s/%s/%s", O2N_GAMES_DIR, game, O2N_SETTINGS_NAME);
+        o2n_modeprof_watch(ini);
+    }
     g_o2n_gfx.draw_timing = cfg->draw_timing || gi->draw_timing;
     g_o2n_gfx.draw_dump_sticks = cfg->draw_dump_sticks;
     g_o2n_gfx.record_buf = g_b.record;

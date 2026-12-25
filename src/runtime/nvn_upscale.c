@@ -128,6 +128,7 @@ typedef struct {
                            bilinear pass */
     bool fxaa;          /* FXAA before the scene upscale (scene_fxaa), as set up */
     bool tried, ready;  /* set up once; ready after the self-check passed */
+    uint8_t good, bad;  /* the kinds (up_kind) whose self-check passed, or failed */
     bool stuck;         /* the self-check's GPU work did not finish: nothing is freed */
     bool flip_window, flip_frag;
     DkMemBlock code, data, mid_mem;
@@ -340,7 +341,7 @@ static void up_easu(uint32_t s, uint32_t tex_w, uint32_t tex_h, O2nUpRect crop,
     O2nUpRect ar = {0, 0, crop.w + 2u, crop.h + 2u};
     up_pass(s, 2, up_fs(SH_EASA), 0, ~0u, ana, ana_h, ar, &u);
     dkCmdBufBarrier(g_up.cb, DkBarrier_Fragments, DkInvalidateFlags_Image);
-    o2n_up_uniforms(&u, crop, ana_w, ana_h, m, mid_h, g_up.flip_frag, O2N_UP_FSR1_STRENGTH);
+    o2n_up_uniforms(&u, crop, ana_w, ana_h, m, mid_h, g_up.flip_frag, o2n_up_strength(g_up.mode));
     up_pass(s, 0, up_fs(SH_EASU), 0, 2, mid, mid_h, m, &u);
 }
 
@@ -354,10 +355,10 @@ static void up_record(uint32_t s, uint32_t tex_w, uint32_t tex_h, O2nUpRect crop
 {
     up_begin(s);
     O2nUpUniforms u;
-    if (g_up.mode != O2N_UP_FSR1) {
+    if (!o2n_up_is_fsr1(g_up.mode)) {
         /* O2N_UP_NONE (with FXAA): the same pass without
            sharpening, which leaves its centre tap, bilinear. */
-        float k = g_up.mode == O2N_UP_SHARP ? O2N_UP_SHARP_STRENGTH : 0.0f;
+        float k = o2n_up_strength(g_up.mode);
         o2n_up_uniforms(&u, crop, tex_w, tex_h, dst, target_h, g_up.flip_frag, k);
         up_pass(s, 0, up_fs(SH_SHARP), 0, ~0u, target, target_h, dst, &u);
         return;
@@ -365,7 +366,7 @@ static void up_record(uint32_t s, uint32_t tex_w, uint32_t tex_h, O2nUpRect crop
     O2nUpRect m = {0, 0, dst.w, dst.h};
     up_easu(s, tex_w, tex_h, crop, mid, mid_h, m, ana, ana_w, ana_h);
     dkCmdBufBarrier(g_up.cb, DkBarrier_Fragments, DkInvalidateFlags_Image);
-    o2n_up_uniforms(&u, m, mid_w, mid_h, dst, target_h, g_up.flip_frag, O2N_UP_FSR1_STRENGTH);
+    o2n_up_uniforms(&u, m, mid_w, mid_h, dst, target_h, g_up.flip_frag, o2n_up_strength(g_up.mode));
     up_pass(s, 1, up_fs(SH_RCAS), 1, ~0u, target, target_h, dst, &u);
 }
 
@@ -623,7 +624,7 @@ static bool up_selftest(void)
     uint32_t bad[4] = {0}, first[4] = {0}, eoff[4] = {0}, eworst = 0, last = 0;
     /* The FXAA check's wrong and blended texels, the last time it ran. */
     uint32_t fbad = 0, fblend = 0, ffirst = 0;
-    bool passed = false, stuck = false, fsr = g_up.mode == O2N_UP_FSR1, fran = false;
+    bool passed = false, stuck = false, fsr = o2n_up_is_fsr1(g_up.mode), fran = false;
     bool base = false; /* an orientation passed the checks before FXAA's */
     for (uint32_t i = 0; i < 4 && !passed && !stuck; i++) {
         last = i;
@@ -915,6 +916,42 @@ void o2n_up_failed(void)
     g_up.ready = false;
 }
 
+/* A mode's passes: 1 the one-pass ones, 2 FSR 1's. */
+static uint8_t up_kind(uint32_t mode)
+{
+    return o2n_up_is_fsr1(mode) ? 2 : 1;
+}
+
+/* A live switch of the present's upscaler: another strength of the same
+   passes, or the other kind, whose shaders the set-up made too and which gets
+   its own self-check once. If that fails, the present keeps the blit while the
+   mode is chosen, and the kind set up before still works. */
+static bool up_switch(uint32_t mode)
+{
+    const uint8_t kind = up_kind(mode);
+    if (g_up.bad & kind) {
+        return false;
+    }
+    const uint32_t was = g_up.mode;
+    const bool fw = g_up.flip_window, ff = g_up.flip_frag;
+    g_up.mode = mode;
+    if (g_up.good & kind) {
+        return true;
+    }
+    if (up_selftest()) {
+        g_up.good |= kind;
+        return true;
+    }
+    g_up.bad |= kind;
+    g_up.mode = was;
+    g_up.flip_window = fw;
+    g_up.flip_frag = ff;
+    if (g_up.stuck) {
+        g_up.ready = false;
+    }
+    return false;
+}
+
 bool o2n_up_present(uint32_t mode, const DkFence *before, const DkImage *src,
                     uint32_t src_nvn_format, uint32_t tex_w, uint32_t tex_h, O2nUpRect crop,
                     const DkImage *target, uint32_t target_w, uint32_t target_h, O2nUpRect dst,
@@ -923,11 +960,15 @@ bool o2n_up_present(uint32_t mode, const DkFence *before, const DkImage *src,
     if (!g_up.tried) {
         g_up.tried = true;
         g_up.ready = up_setup(mode, false);
+        g_up.good = g_up.ready ? up_kind(mode) : 0;
+    }
+    if (g_up.ready && mode != g_up.mode && !g_up.fxaa && !up_switch(mode)) {
+        return false;
     }
     if (!g_up.ready || mode != g_up.mode) {
         return false;
     }
-    if (mode == O2N_UP_FSR1 && !up_mid(target_w, target_h)) {
+    if (o2n_up_is_fsr1(mode) && !up_mid(target_w, target_h)) {
         return false;
     }
     if (dst.x + dst.w > target_w || dst.y + dst.h > target_h || !crop.w || !crop.h) {
@@ -947,7 +988,7 @@ bool o2n_up_present(uint32_t mode, const DkFence *before, const DkImage *src,
     dkImageViewDefaults(&sv, src);
     sv.format = nvn_window_raw_format(src_nvn_format); /* the bytes as they are, like the copy */
     dkImageViewDefaults(&tv, target);
-    bool fsr = mode == O2N_UP_FSR1;
+    bool fsr = o2n_up_is_fsr1(mode);
     if (fsr) {
         dkImageViewDefaults(&mv, &g_up.mid);
         dkImageViewDefaults(&av, &g_up.ana);
@@ -1012,13 +1053,13 @@ bool o2n_up_scene_ready(uint32_t mode, bool fxaa, uint32_t nvn_format, uint32_t 
        writes the intermediate); the one-pass upscalers read it from the
        intermediate. */
     return g_up.ready && !g_up.stuck && up_same(mode, fxaa) && up_mid(w, h) &&
-           (!fxaa || mode != O2N_UP_FSR1 || up_fx(w, h, false));
+           (!fxaa || !o2n_up_is_fsr1(mode) || up_fx(w, h, false));
 }
 
 bool o2n_up_scene(uint32_t mode, bool fxaa, const DkFence *before, const DkImage *img,
                   uint32_t w, uint32_t h, O2nUpRect vr, DkFence *done)
 {
-    bool fsr = mode == O2N_UP_FSR1;
+    bool fsr = o2n_up_is_fsr1(mode);
     if (!g_up.ready || mode != g_up.mode || fxaa != g_up.fxaa || g_up.stuck || !g_up.mid_mem ||
         w > g_up.mid_w || h > g_up.mid_h || !vr.w || !vr.h || vr.x + vr.w > w || vr.y + vr.h > h ||
         (fxaa && fsr && (!g_up.fx_mem || w > g_up.fx_w || h > g_up.fx_h || g_up.fx_fl))) {
@@ -1360,7 +1401,7 @@ bool o2n_up_dlss_ready(uint32_t mode, bool fxaa, uint32_t in_format, uint32_t ou
     if ((fl && !g_up.hdr_ok) || g_up.stuck) {
         return false;
     }
-    return (mode != O2N_UP_FSR1 || up_fmid(w, h)) && (!fxaa || !fx_w || up_fx(fx_w, fx_h, fl));
+    return (!o2n_up_is_fsr1(mode) || up_fmid(w, h)) && (!fxaa || !fx_w || up_fx(fx_w, fx_h, fl));
 }
 
 bool o2n_up_dlss(uint32_t mode, bool fxaa, const DkFence *before, const DkImage *in,
@@ -1372,7 +1413,7 @@ bool o2n_up_dlss(uint32_t mode, bool fxaa, const DkFence *before, const DkImage 
     /* 1:1 (FXAA only, onto dst); else the upscale, after FXAA into g_up.fx
        (fx) when it is set up. */
     bool same = crop.w == dst.w && crop.h == dst.h;
-    bool fsr = mode == O2N_UP_FSR1 && !same, fx = fxaa && !same;
+    bool fsr = o2n_up_is_fsr1(mode) && !same, fx = fxaa && !same;
     if (!g_up.ready || mode != g_up.mode || fxaa != g_up.fxaa || g_up.stuck ||
         (fl && !g_up.hdr_ok) || (same && !fxaa) || !crop.w || !crop.h || !dst.w || !dst.h ||
         crop.x + crop.w > in_w || crop.y + crop.h > in_h || dst.x + dst.w > out_w ||

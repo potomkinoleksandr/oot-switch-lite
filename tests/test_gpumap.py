@@ -23,7 +23,7 @@ class GpuMap(unittest.TestCase):
 
     def test_runtime_uses_it(self):
         src = (ROOT / 'src/runtime/nvn_dk.c').read_text()
-        a = src.index('static uint32_t gpu_commit_map(NvnPoolHost *h, uint32_t slot, uint64_t addr, uint64_t size,\n                               uint64_t buf_room, bool quick_ok)\n{')
+        a = src.index('static uint32_t gpu_commit_as(NvnPoolHost *h, uint32_t slot, uint64_t addr, uint64_t size,\n                              uint64_t buf_room, bool quick_ok)\n{')
         body = src[a:src.index('\n}\n', a)]
         # The floor of the at-once map, of the waits and of a hold's end is the one rule's.
         self.assertIn('o2n_gpu_map_floor(g_map_tight, GPU_MAP_WAIT_KEEP)', body)

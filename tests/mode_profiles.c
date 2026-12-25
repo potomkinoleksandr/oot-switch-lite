@@ -760,6 +760,33 @@ static void test_charging_profiles(void)
     free(gi);
 }
 
+/* The present's upscaler is live, from any to any. */
+static void test_live_fsr(void)
+{
+    static const struct {
+        const char *boot, *want;
+        bool live;
+    } k[] = {{"fsr1", "fsr1_soft", true},  {"fsr1_soft", "fsr1_smooth", true},
+             {"fsr1_soft", "none", true},  {"none", "fsr1_soft", true},
+             {"none", "sharp", true},      {"sharp", "fsr1", true},
+             {"fsr1", "sharp", true},      {"sharp", "none", true},
+             {"fsr1_soft", "sharp_soft", true}, {"sharp_soft", "fsr1_soft", true}};
+    O2nGameInfo *gi = calloc(1, sizeof(*gi));
+    O2nConfig *c = calloc(3, sizeof(*c));
+    for (size_t i = 0; i < sizeof(k) / sizeof(k[0]); i++) {
+        char later[200];
+        o2n_config_defaults(&c[0]);
+        c[1] = c[0];
+        strcpy(c[0].upscaling, strcmp(k[i].boot, "none") ? k[i].boot : "");
+        strcpy(c[1].upscaling, strcmp(k[i].want, "none") ? k[i].want : "");
+        o2n_mode_live_plan(gi, &c[0], &c[1], &c[2], later, sizeof(later));
+        CHECK(strcmp(c[2].upscaling, k[i].live ? c[1].upscaling : c[0].upscaling) == 0);
+        CHECK((later[0] == 0) == k[i].live);
+    }
+    free(c);
+    free(gi);
+}
+
 int main(int argc, char **argv)
 {
     g_dir = argc > 1 ? argv[1] : ".";
@@ -768,6 +795,7 @@ int main(int argc, char **argv)
     test_round_trip();
     test_store_and_prune();
     test_live_plan();
+    test_live_fsr();
     test_per_mode_model();
     test_charging_profiles();
     if (g_fail) {

@@ -1,5 +1,7 @@
-"""Fewer registers for translated task and mesh shaders: values worked out as soon as their operands are
-known (o2n_meshbuild.py --hoist).
+"""Fewer registers for translated shaders: values worked out as soon as their operands are known
+(o2n_meshbuild.py --hoist for the task and mesh shaders; the 'hoist' switch of shaders.ini's shaders line,
+o2n_shbuild.py, for the vertex, pixel, compute, geometry and tessellation shaders; o2n_variants.py
+compiles both forms and keeps the cheaper module).
 
 The translator writes a shader's code in the order of its Switch 2 program, whose compiler scheduled it
 for a GPU of 255 registers a thread: some shaders load all they need first and only then combine it.
@@ -36,6 +38,9 @@ import re
 # The shader functions taken apart: the translator's body in the mesh and task wrappers
 # (o2n_mesh.py), and the light step's second dispatch (o2n_hidden.py light_step).
 FUNCTIONS = ("o2n_mesh_body", "o2n_task_body", "o2n_light")
+# In the vertex, pixel, compute, geometry and tessellation shaders the translator writes, its body
+# is main() itself (o2n_shbuild.py's 'hoist' switch, o2n_variants.py).
+STAGE_FUNCTIONS = ("main",)
 
 PREFIX = "o2n_hs"  # the temporaries this pass makes
 
@@ -243,12 +248,12 @@ def _temps(n, out):
     return out
 
 
-def _functions(lines):
-    """(name, index of its '{' line, index of its closing '}') of each function of FUNCTIONS."""
+def _functions(lines, names=FUNCTIONS):
+    """(name, index of its '{' line, index of its closing '}') of each function of names."""
     res = []
     for i, l in enumerate(lines):
         m = re.match(r"^void (\w+)\(\)$", l)
-        if m and m[1] in FUNCTIONS and i + 1 < len(lines) and lines[i + 1] == "{":
+        if m and m[1] in names and i + 1 < len(lines) and lines[i + 1] == "{":
             e = lines.index("}", i + 2)
             res.append((m[1], i + 1, e))
     return res
@@ -505,14 +510,16 @@ def alive(lines):
     return most
 
 
-def hoist(glsl, least=LEAST_ALIVE):
+def hoist(glsl, least=LEAST_ALIVE, functions=FUNCTIONS):
     """(glsl with the parts taken out, facts: "parts" taken out or statements moved, "functions"
     changed, "refused" by verify() and left as they were, "alive" before and after of the most in a
-    function). Only functions with more than least temporaries alive at once are taken apart."""
+    function). Only functions with more than least temporaries alive at once are taken apart, and
+    only those named in functions (FUNCTIONS: the task and mesh wrappers' bodies; STAGE_FUNCTIONS:
+    main(), the body of the other stages)."""
     lines = glsl.split("\n")
     counter = [0]
     facts = {"parts": 0, "functions": 0, "refused": 0, "alive": [0, 0]}
-    for name, a, e in reversed(_functions(lines)):
+    for name, a, e in reversed(_functions(lines, functions)):
         n = alive(lines[a + 1:e])
         facts["alive"][0] = max(facts["alive"][0], n)
         if n <= least:

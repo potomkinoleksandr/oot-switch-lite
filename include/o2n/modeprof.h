@@ -50,6 +50,13 @@ void o2n_modeprof_init(const O2nGameInfo *gi, const O2nConfig *base, const O2nCo
    second (an IPC, so never on the graphics path). A failed read turns the
    charger profiles off, logged once. */
 void o2n_modeprof_charger_tick(void);
+/* Boot, after init: the settings file to watch (settings.ini, as the boot
+   read it just now). */
+void o2n_modeprof_watch(const char *path);
+/* The supervisor, each round: reads that file about once a second. When its
+   text changed and is the same at a second look (a save is over), loads it
+   for the next o2n_modeprof_poll, which applies what can change live. */
+void o2n_modeprof_settings_tick(void);
 /* The graphics service thread, at each present: switches the profile when
    the console's real mode or its charger changed (two words; no IPC). */
 void o2n_modeprof_poll(void);

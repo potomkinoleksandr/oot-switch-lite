@@ -171,7 +171,9 @@ class Hoist(unittest.TestCase):
     def test_build_switch(self):
         sb=(ROOT/'tools/shaders/o2n_shbuild.py').read_text()
         self.assertIn('"hoist")',sb)
-        self.assertIn('"o2n_hoist.py")',sb)  # a change of the pass builds the shaders again
+        self.assertIn('"o2n_hoist.py",',sb)  # a change of the pass builds the shaders again
+        self.assertIn('"o2n_variants.py")',sb)
+        self.assertIn('"one-probe", "hoist")',sb)  # the regular shaders' switches
         mb=(ROOT/'tools/shaders/o2n_meshbuild.py').read_text()
         self.assertIn('"--hoist")',mb)
 

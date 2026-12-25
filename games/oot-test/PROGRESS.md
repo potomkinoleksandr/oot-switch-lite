@@ -526,7 +526,7 @@ The "11 mesh draws, culling counts zero" finding of EVT113 to EVT117 was
 taken 5 frames after the first mesh draw. The game's camera was still at (0,
 1.5, 3), and its GPU culling rightly kept nothing.
 
-<p><img src="../../docs/zelda-evt/evt117.jpg" width="480" alt="EVT117"><br><em>The first 3D picture, once the compute push constants were bound as bank 24. Broken, about 10 fps.</em></p>
+<p>(picture EVT117 left out)<br><em>The first 3D picture, once the compute push constants were bound as bank 24. Broken, about 10 fps.</em></p>
 
 ## EVT118-134: the right picture
 
@@ -594,7 +594,7 @@ until it ran out of memory after a teleport (3284 of 3285 MiB in use).
   and the 2D engine copies it as raw bits. The frames of the other variant,
   whose dispatch was not replaced, had right colours.
 
-<p><img src="../../docs/zelda-evt/evt121.jpg" width="480" alt="EVT121"><br><em>The neural upscaler's dispatch as a 2D blit: false colours, because its E5BGR9 input was copied as raw bits.</em></p>
+<p>(picture EVT121 left out)<br><em>The neural upscaler's dispatch as a 2D blit: false colours, because its E5BGR9 input was copied as raw bits.</em></p>
 
 ### EVT122 (12-10)
 
@@ -633,7 +633,7 @@ upscaler took 31 ms). Two problems remain:
   table that could not fit. That took the replay from 13.5 to 128 ms a
   frame: 186 ms frames, with the GPU idle 58 ms of each.
 
-<p><img src="../../docs/zelda-evt/evt123.jpg" width="480" alt="EVT123"><br><em>A runtime compute resize instead of the blit: right colours, about 107 ms a frame.</em></p>
+<p>(picture EVT123 left out)<br><em>A runtime compute resize instead of the blit: right colours, about 107 ms a frame.</em></p>
 
 ### EVT124 (12-10)
 
@@ -652,7 +652,7 @@ value (1.0), so no draw passed its depth test. The game fills that target
 with a depth clear and then a copy of the prepass's depth. deko3d sends
 copies to the copy engine, which nothing orders with the 3D work around it.
 
-<p><img src="../../docs/zelda-evt/evt124.jpg" width="480" alt="EVT124"><br><em>An overflowing raw-memory table rebuilt to fit. The picture is unchanged.</em></p>
+<p>(picture EVT124 left out)<br><em>An overflowing raw-memory table rebuilt to fit. The picture is unchanged.</em></p>
 
 ### EVT125 (12-10)
 
@@ -669,7 +669,7 @@ equal depth. The game's code wraps such clears in
 meant to skip them unless two counters in memory differ. The runtime logged
 that call as unsupported and ran everything.
 
-<p><img src="../../docs/zelda-evt/evt125.jpg" width="480" alt="EVT125"><br><em>Full barriers around copy-engine copies. The colour pass's depth target read back as 1.0, so most of the scene did not draw.</em></p>
+<p>(picture EVT125 left out)<br><em>Full barriers around copy-engine copies. The colour pass's depth target read back as 1.0, so most of the scene did not draw.</em></p>
 
 ### EVT126 (12-10)
 
@@ -709,7 +709,7 @@ slow, though:
 Each task-fed mesh draw had four full barriers. Two of them also invalidated
 the L2 cache.
 
-<p><img src="../../docs/zelda-evt/evt127.jpg" width="480" alt="EVT127"><br><em>The render enable set only around the game's draws and clears: the picture is right, at about 105 ms a frame.</em></p>
+<p>(picture EVT127 left out)<br><em>The render enable set only around the game's draws and clears: the picture is right, at about 105 ms a frame.</em></p>
 
 ### EVT128 (12-10)
 
@@ -733,7 +733,7 @@ engine makes. Zcull, the GPU's coarse depth culling by screen tile, does not
 see copy-engine writes. The runtime also drops the game's Zcull save and
 restore calls, and some of the game's depth clears are conditional.
 
-<p><img src="../../docs/zelda-evt/evt128.jpg" width="480" alt="EVT128"><br><em>Lighter barriers between mesh steps. Screen blocks still flicker, and a white streak crosses the screen.</em></p>
+<p>(picture EVT128 left out)<br><em>Lighter barriers between mesh steps. Screen blocks still flicker, and a white streak crosses the screen.</em></p>
 
 ### EVT129 (12-10)
 
@@ -776,7 +776,7 @@ ran at 18 to 20 fps and stopped at the Spirit Temple's door.
 - The GPU could not free it, as it waited for a signal the service had not
   sent yet.
 
-<p><img src="../../docs/zelda-evt/evt131.jpg" width="480" alt="EVT131"><br><em>On the charger (922 MHz), about 18-20 fps. The run stopped at the Spirit Temple's door. This print is from a second run of EVT131.</em></p>
+<p>(picture EVT131 left out)<br><em>On the charger (922 MHz), about 18-20 fps. The run stopped at the Spirit Temple's door. This print is from a second run of EVT131.</em></p>
 
 ### EVT132 and EVT133 (12-10)
 
@@ -798,7 +798,7 @@ tried again if it fails.
 the charger. The picture has stale or black screen blocks with a staircase
 edge, and white streaks from Navi and the lights.
 
-<p><img src="../../docs/zelda-evt/evt134.jpg" width="480" alt="EVT134"><br><em>Inside the Spirit Temple, with no fault, at 40-55 ms a frame. Stale screen blocks in a staircase, and white streaks.</em></p>
+<p>(picture EVT134 left out)<br><em>Inside the Spirit Temple, with no fault, at 40-55 ms a frame. Stale screen blocks in a staircase, and white streaks.</em></p>
 
 ## EVT135-154: flicker, black blocks and white streaks
 
@@ -830,7 +830,7 @@ occlusion counters compare as the game asked. The GPU's front end reads the
 counters when the command gets there, while the draws whose reports write
 them may still be in the pipeline.
 
-<p><img src="../../docs/zelda-evt/evt136.jpg" width="480" alt="EVT136"><br><em>No crash, about 51 ms a frame. Black blocks where the colour pass, all of it under conditional rendering, did not draw.</em></p>
+<p>(picture EVT136 left out)<br><em>No crash, about 51 ms a frame. Black blocks where the colour pass, all of it under conditional rendering, did not draw.</em></p>
 
 ### EVT137 (12-11)
 
@@ -848,7 +848,7 @@ object or pass. Each block reports counter type 16 (a top-of-pipe timestamp
 in NVN's list) to its first counter after its draws. The waits (about 225 a
 frame) took frames from about 50 to 71 ms at 922 MHz.
 
-<p><img src="../../docs/zelda-evt/evt137.jpg" width="480" alt="EVT137"><br><em>Each condition waits for its counters: 7 of 8 prints whole, but 71 ms a frame.</em></p>
+<p>(picture EVT137 left out)<br><em>Each condition waits for its counters: 7 of 8 prints whole, but 71 ms a frame.</em></p>
 
 ### EVT138 (12-11)
 
@@ -883,7 +883,7 @@ the event's current value.
 - Most of the picture was right, but screen blocks still flashed black or
   stale, worst while the scene loaded.
 
-<p><img src="../../docs/zelda-evt/evt139.jpg" width="480" alt="EVT139"><br><em>Waits only when the counters may have changed: 65 ms a frame on battery. Blocks flash again.</em></p>
+<p>(picture EVT139 left out)<br><em>Waits only when the counters may have changed: 65 ms a frame on battery. Blocks flash again.</em></p>
 
 ### EVT140 (12-11)
 
@@ -909,7 +909,7 @@ that lands late leaves part of the target with the last frame's depth:
   mosaic;
 - with a still camera, the picture comes out right.
 
-<p><img src="../../docs/zelda-evt/evt140.jpg" width="480" alt="EVT140"><br><em>The same as EVT139: a black rectangle at the temple's entrance (a late depth copy).</em></p>
+<p>(picture EVT140 left out)<br><em>The same as EVT139: a black rectangle at the temple's entrance (a late depth copy).</em></p>
 
 ### EVT141 (12-11)
 
@@ -961,7 +961,7 @@ what the GPU wrote.
   from earlier frames.
 - In the pause menu, some item slots are solid gold or black rectangles.
 
-<p><img src="../../docs/zelda-evt/evt142.jpg" width="480" alt="EVT142"><br><em>Copy engine fences (EVT141): the rectangle is gone, about 50 ms a frame. Black edges on some frames, and Navi's white trails.</em></p>
+<p>(picture EVT142 left out)<br><em>Copy engine fences (EVT141): the rectangle is gone, about 50 ms a frame. Black edges on some frames, and Navi's white trails.</em></p>
 
 ### EVT143 (12-11)
 
@@ -998,7 +998,7 @@ faster, but looked worse:
 - the game keeps that geometry out with the equal depth test. With less or
   equal it is nearer than the prepass's depth, so it draws.
 
-<p><img src="../../docs/zelda-evt/evt144.jpg" width="480" alt="EVT144"><br><em>Depth test less or equal instead of equal: black triangles and boxes over doorways and stairs. EVT145 goes back to equal.</em></p>
+<p>(picture EVT144 left out)<br><em>Depth test less or equal instead of equal: black triangles and boxes over doorways and stairs. EVT145 goes back to equal.</em></p>
 
 ### EVT145 (12-11)
 
@@ -1118,7 +1118,7 @@ a frame.
   dots are likely NaN pixels from a sliver triangle thinner than a pixel,
   with a vertex far away.
 
-<p><img src="../../docs/zelda-evt/evt150.jpg" width="480" alt="EVT150"><br><em>About 49 ms a frame. Rows of dark dots run from Navi to the screen's edge; the bloom turns them into the white trail on the left.</em></p>
+<p>(picture EVT150 left out)<br><em>About 49 ms a frame. Rows of dark dots run from Navi to the screen's edge; the bloom turns them into the white trail on the left.</em></p>
 
 ### EVT151 (12-11)
 
@@ -1140,7 +1140,7 @@ hunt-1.bmp shows them as the dotted lines from Navi.
 - The second frames found no pass into the first frame's texture: the game
   takes turns between scene textures from frame to frame.
 
-<p><img src="../../docs/zelda-evt/evt151.jpg" width="480" alt="EVT151"><br><em>A black band where draws under conditional rendering did not land; the NaN dots inside it still make the trails.</em></p>
+<p>(picture EVT151 left out)<br><em>A black band where draws under conditional rendering did not land; the NaN dots inside it still make the trails.</em></p>
 
 ### EVT152 (12-11)
 
@@ -1186,7 +1186,7 @@ vertices are unwritten or not finite. The hunt stays on the D-pad.
   atomic from every thread on one word the GPU does not cache: an estimated
   16,000 a frame, all on the same word.
 
-<p><img src="../../docs/zelda-evt/evt153.jpg" width="480" alt="EVT153"><br><em>No white streaks: Navi and the torches are clean. Thin dark dotted lines remain at the top right, and the back wall shows black triangles. About 80 ms a frame.</em></p>
+<p>(picture EVT153 left out)<br><em>No white streaks: Navi and the torches are clean. Thin dark dotted lines remain at the top right, and the back wall shows black triangles. About 80 ms a frame.</em></p>
 
 ### EVT154 (12-11)
 
@@ -1207,7 +1207,7 @@ the next log shows how much the check misses.
   pass took 33.4 ms (736 draws, 94 of them mesh), the pass before it 20.8 ms
   (740, 94 mesh), a 128x128 pass 13.8 ms.
 
-<p><img src="../../docs/zelda-evt/evt154.jpg" width="480" alt="EVT154"><br><em>Still no white streaks; dark dotted lines leave Navi. About 51 ms a frame, back to EVT150's level. The flicker is back strong (not in a still).</em></p>
+<p>(picture EVT154 left out)<br><em>Still no white streaks; dark dotted lines leave Navi. About 51 ms a frame, back to EVT150's level. The flicker is back strong (not in a still).</em></p>
 
 ## EVT155-162: mesh speed and memory
 
@@ -1237,7 +1237,7 @@ run.
   wait for idle, so the GPU mostly waits.
 - No frame was timed from the D-pad.
 
-<p><img src="../../docs/zelda-evt/evt155.jpg" width="480" alt="EVT155"><br><em>Mesh draws indexed: no new fault. Milder flicker, still slow (45 ms a frame). Dark dotted lines from Navi and a small black triangle by the stairs remain.</em></p>
+<p>(picture EVT155 left out)<br><em>Mesh draws indexed: no new fault. Milder flicker, still slow (45 ms a frame). Dark dotted lines from Navi and a small black triangle by the stairs remain.</em></p>
 
 ### EVT156 (12-11)
 
@@ -1259,7 +1259,7 @@ could run together, which is the larger gain.
 - 194 of the 235 gaps between two mesh draws held a blocker. The line naming
   the record kinds was cut by the log, so which blocker is not known yet.
 
-<p><img src="../../docs/zelda-evt/evt156.jpg" width="480" alt="EVT156"><br><em>Task shaders write the mesh arguments: no fault, no gain (45 ms a frame). Dark dotted lines from Navi remain.</em></p>
+<p>(picture EVT156 left out)<br><em>Task shaders write the mesh arguments: no fault, no gain (45 ms a frame). Dark dotted lines from Navi remain.</em></p>
 
 ### EVT157 (12-11)
 
@@ -1299,7 +1299,7 @@ shaders, with the same results:
 - The blockers between mesh draws are the occlusion counters: 188 of the 188
   gaps with a blocker hold one.
 
-<p><img src="../../docs/zelda-evt/evt157.jpg" width="480" alt="EVT157"><br><em>Compact raw helpers: faster mesh shaders, no fault. Black rectangles over the hall: pool 73 buffers without GPU memory (the map was refused at 108 MiB free).</em></p>
+<p>(picture EVT157 left out)<br><em>Compact raw helpers: faster mesh shaders, no fault. Black rectangles over the hall: pool 73 buffers without GPU memory (the map was refused at 108 MiB free).</em></p>
 
 ### EVT158 (12-11)
 
@@ -1359,7 +1359,7 @@ ran out of memory (frame 2468):
   MiB, so the hall's buffers still read the stand-in block and the black
   rectangle was still there.
 
-<p><img src="../../docs/zelda-evt/evt160.jpg" width="480" alt="EVT160"><br><em>Temple hall reached with no GPU fault; black rectangle still there (pool 73 refused at 52 MiB free), then out of memory: packing had lost the service's passes.</em></p>
+<p>(picture EVT160 left out)<br><em>Temple hall reached with no GPU fault; black rectangle still there (pool 73 refused at 52 MiB free), then out of memory: packing had lost the service's passes.</em></p>
 
 ### EVT161 (12-11)
 
@@ -1377,7 +1377,7 @@ the service taking 87 ms a frame.
   it the pass's packing stage (up to 300 ms) on the service thread. Every
   game thread that called the service waited for it: frames of 350-880 ms.
 
-<p><img src="../../docs/zelda-evt/evt161.jpg" width="480" alt="EVT161"><br><em>Temple hall with no crash and memory holding up; the black rectangle stays even with pool 73's buffers on their own blocks; slow (117 ms frames: the service packed for 350 ms at a time).</em></p>
+<p>(picture EVT161 left out)<br><em>Temple hall with no crash and memory holding up; the black rectangle stays even with pool 73's buffers on their own blocks; slow (117 ms frames: the service packed for 350 ms at a time).</em></p>
 
 ### EVT162 (12-11)
 
@@ -1405,7 +1405,7 @@ rectangle stayed.
   is already in the depth prepass: depth is wrong there, and the colour
   pass, which draws only at equal depth, leaves it black.
 
-<p><img src="../../docs/zelda-evt/evt162.jpg" width="480" alt="EVT162"><br><em>Faster again (87 ms a frame with the load), but packing fell behind: smeared patches on the floor, buffers without memory; a second run ended out of memory. The black rectangle's corner is the exact centre of the screen: a zero vertex in the depth prepass.</em></p>
+<p>(picture EVT162 left out)<br><em>Faster again (87 ms a frame with the load), but packing fell behind: smeared patches on the floor, buffers without memory; a second run ended out of memory. The black rectangle's corner is the exact centre of the screen: a zero vertex in the depth prepass.</em></p>
 
 ## EVT163-167: whole picture, on battery
 
@@ -1483,9 +1483,9 @@ saved 512. Three things were left, and each has its cause:
 - The pass that looked like a 10 ms shadow map is the graphics queue waiting
   for the compute queue's fog.
 
-<p><img src="../../docs/zelda-evt/evt163.jpg" width="480" alt="EVT163"><br><em>On battery: the big black rectangle is gone, memory holds up. Dark slivers by the right staircase remain, and in some frames black blocks with stepped edges. 76 ms a frame.</em></p>
+<p>(picture EVT163 left out)<br><em>On battery: the big black rectangle is gone, memory holds up. Dark slivers by the right staircase remain, and in some frames black blocks with stepped edges. 76 ms a frame.</em></p>
 
-<p><img src="../../docs/zelda-evt/evt163-menu.jpg" width="480" alt="EVT163, Equipment page"><br><em>The Equipment page: highlights as big squares (menu textures that lost their alpha), and holes in Link (triangles drawn as their bounding boxes).</em></p>
+<p>(picture EVT163, Equipment page left out)<br><em>The Equipment page: highlights as big squares (menu textures that lost their alpha), and holes in Link (triangles drawn as their bounding boxes).</em></p>
 
 ### EVT164 (12-13)
 
@@ -1513,9 +1513,9 @@ memory never went under 66 MiB free. Left: the whole screen goes black for
 an instant now and then, edges are jagged, and it is slow. The present probe
 reads 1 frame in 600, and saw no black one.
 
-<p><img src="../../docs/zelda-evt/evt164.jpg" width="480" alt="EVT164"><br><em>On battery: the hall is whole, with no blocks, streaks or ghosting. Edges are jagged, and the whole screen blinks black now and then (not in a still). 68 to 70 ms a frame.</em></p>
+<p>(picture EVT164 left out)<br><em>On battery: the hall is whole, with no blocks, streaks or ghosting. Edges are jagged, and the whole screen blinks black now and then (not in a still). 68 to 70 ms a frame.</em></p>
 
-<p><img src="../../docs/zelda-evt/evt164-menu.jpg" width="480" alt="EVT164, Equipment page"><br><em>The Equipment page is right: highlights with their shapes, and Link whole.</em></p>
+<p>(picture EVT164, Equipment page left out)<br><em>The Equipment page is right: highlights with their shapes, and Link whole.</em></p>
 
 ### EVT165 (12-13)
 
@@ -1552,7 +1552,7 @@ gameplay clears known to be false would have run. The least free memory was
 - Docked, the fog volumes are five times larger.
 - `gpu_data_invalidate` made no difference that can be told from the noise.
 
-<p><img src="../../docs/zelda-evt/evt165.jpg" width="480" alt="EVT165"><br><em>Docked: the hall is whole with clean edges, from 427x240, because the game's whole neural upscaler ran. No blink seen. 90 to 100 ms a frame.</em></p>
+<p>(picture EVT165 left out)<br><em>Docked: the hall is whole with clean edges, from 427x240, because the game's whole neural upscaler ran. No blink seen. 90 to 100 ms a frame.</em></p>
 
 ### EVT166 (12-13)
 
@@ -1579,7 +1579,7 @@ went through many of the temple's doors with no fault. Two things were left:
   MiB ring of constants. When the ring came round, new blocks went over them
   while the GPU still had to read them.
 
-<p><img src="../../docs/zelda-evt/evt166.jpg" width="480" alt="EVT166"><br><em>On battery, handheld: the temple is whole and clean. The screen still blinks black now and then (not in a still). 40 to 57 ms a frame. The warp with the ocarina ran out of memory.</em></p>
+<p>(picture EVT166 left out)<br><em>On battery, handheld: the temple is whole and clean. The screen still blinks black now and then (not in a still). 40 to 57 ms a frame. The warp with the ocarina ran out of memory.</em></p>
 
 ### EVT167 (12-13)
 
@@ -1645,7 +1645,7 @@ For memory:
   them too.
 - A texture flickers now and then.
 
-<p><img src="../../docs/zelda-evt/evt167.jpg" width="480" alt="EVT167"><br><em>On battery, handheld: no black blink any more, in any of 4461 frames. 40 to 50 ms a frame in the rooms. The warp with the ocarina gets to its loading screen and runs out of memory there.</em></p>
+<p>(picture EVT167 left out)<br><em>On battery, handheld: no black blink any more, in any of 4461 frames. 40 to 50 ms a frame in the rooms. The warp with the ocarina gets to its loading screen and runs out of memory there.</em></p>
 
 ## EVT168: long frames and the warp
 
@@ -2020,7 +2020,7 @@ closed. The charger was out from about frame 3605 to 5729.
 - There, some plants launch up to 993 mesh workgroups where 496 had room, so
   parts of them were not drawn.
 
-<p><img src="../../docs/zelda-evt/evt175.jpg" width="480" alt="EVT175"><br><em>On battery, handheld: the Sacred Forest Meadow after the warp. Every leaf glows. From the game's own small log picture (256x144), so it is blurred.</em></p>
+<p>(picture EVT175 left out)<br><em>On battery, handheld: the Sacred Forest Meadow after the warp. Every leaf glows. From the game's own small log picture (256x144), so it is blurred.</em></p>
 
 ### EVT176 (12-14)
 
@@ -2057,7 +2057,7 @@ wait between frames is not measured there yet.
   work out the light of every leaf, with some 70 memory reads a thread. Most
   leaves stand behind others.
 
-<p><img src="../../docs/zelda-evt/evt176.jpg" width="640" alt="EVT176"><br><em>On battery, handheld: the Sacred Forest Meadow. Left, the colour pass with the sky in place of leaves; right, the finished picture. From the game's own small log pictures.</em></p>
+<p>(picture EVT176 left out)<br><em>On battery, handheld: the Sacred Forest Meadow. Left, the colour pass with the sky in place of leaves; right, the finished picture. From the game's own small log pictures.</em></p>
 
 ### EVT177 (12-14)
 
@@ -2302,7 +2302,7 @@ mosaic). The depth pass still drew some plants: `65a079a285d693a0` draws `eb0211
 in it, with a vertex count within 0.1% of theirs, which the pairing by equal counts missed.
 That depth stayed with no colour over it, and the light passes lit it as an open surface.
 
-<p><img src="../../docs/zelda-evt/evt184.jpg" width="480" alt="EVT184"><br><em>On the charger: the Sacred Forest Meadow with the plants left out. The plants whose depth was still drawn show as white shapes.</em></p>
+<p>(picture EVT184 left out)<br><em>On the charger: the Sacred Forest Meadow with the plants left out. The plants whose depth was still drawn show as white shapes.</em></p>
 
 ### EVT185 (12-15)
 
@@ -2318,7 +2318,7 @@ The depth pass still draws them with `101ecb327aafe9b1`: few vertices (about 800
 pixels (up to 191,000), with an alpha-tested pixel shader (`b2bc05744cbb9550`: a texture array and a
 discard, as the other plant twins' pixel shaders have). It costs 2 to 7 ms a frame in the meadow.
 
-<p><img src="../../docs/zelda-evt/evt185.jpg" width="480" alt="EVT185"><br><em>On the charger: the Sacred Forest Meadow. The plants and most of their white shapes are gone; the leaf cards round it still show white.</em></p>
+<p>(picture EVT185 left out)<br><em>On the charger: the Sacred Forest Meadow. The plants and most of their white shapes are gone; the leaf cards round it still show white.</em></p>
 
 ### EVT186 (12-15)
 
@@ -2339,7 +2339,7 @@ Two other places stand out:
 | Kakariko graveyard | 55 | `d1cb997bfbc1a924` 9.8 ms for about 760 pixels; the rain (`3fa631a86435d3e8`) 9.6 ms |
 | Lake Hylia | 66 | GPU 66, spread over some 2,400 draws a frame; green bars of light over the water |
 
-<p><img src="../../docs/zelda-evt/evt186.jpg" width="480" alt="EVT186"><br><em>On the charger: the Sacred Forest Meadow. The white shapes are the sky, seen through where the left-out leaves were.</em></p>
+<p>(picture EVT186 left out)<br><em>On the charger: the Sacred Forest Meadow. The white shapes are the sky, seen through where the left-out leaves were.</em></p>
 
 ### EVT187 (12-15)
 
@@ -2358,7 +2358,7 @@ other 24 ms a frame are outside every pass. There the runtime adds about 38 full
 `gpu_target_barrier`, from upstream's 0.1.5, puts a barrier where the game drew and then binds other
 render targets with none between. The meadow has 4.6 ms outside the passes.
 
-<p><img src="../../docs/zelda-evt/evt187.jpg" width="480" alt="EVT187"><br><em>On the charger: the Sacred Forest Meadow with its leaves back. The ivy on the walls is still left out, as dotted lines.</em></p>
+<p>(picture EVT187 left out)<br><em>On the charger: the Sacred Forest Meadow with its leaves back. The ivy on the walls is still left out, as dotted lines.</em></p>
 
 ### EVT188 (12-15)
 

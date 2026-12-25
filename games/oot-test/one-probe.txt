@@ -1,11 +1,14 @@
-# The plants' mesh shaders that take their light from one probe of eight (tools/shaders/o2n_probe.py,
+# The plants' mesh shaders that do not read all eight light probes around them (tools/shaders/o2n_probe.py,
 # o2n_meshbuild.py --one-probe), each with what picks the probe: the x and z of the plant's root, or the
-# number the shader itself makes of them. The wind moves neither.
-fed302d791a4ba43 floatBitsToInt(temp_339); floatBitsToInt(temp_337)
+# number the shader itself makes of them. blend: the few probes that count, blended without a step. The
+# records of those are written new in every frame with the wind, the touch and (leaves) the camera in the
+# position: a seed made of it picked another probe in every frame, and the leaves flashed between green and
+# black; with the largest weight's probe alone (best) those between a lit and a dark one still did.
+fed302d791a4ba43 blend
 edeefae4c37b0257 floatBitsToInt(temp_365); floatBitsToInt(temp_367)
-604134a5262ff670 floatBitsToInt(temp_352); floatBitsToInt(temp_353)
+604134a5262ff670 blend
 73dc0b90c4082e43 floatBitsToInt(temp_302); floatBitsToInt(temp_304)
-4c7d6be5a7717c8d floatBitsToInt(temp_368); floatBitsToInt(temp_370)
+4c7d6be5a7717c8d blend
 eb021183bf9b0092 temp_438
 bc9d26e29a45e6b6 temp_375
 3439aaa071d868ae floatBitsToInt(temp_287)

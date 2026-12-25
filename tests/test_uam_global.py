@@ -134,6 +134,31 @@ void main() {
                     _, binary = self.compile(tpl % body, 'comp', extra)
                     self.assertEqual(decode_gm107_ldg(binary, 'comp'), expected)
 
+    def test_raw_scalar_switch_loads_one_word_a_channel(self):
+        # O2N_UAM_RAW_SCALAR (tools/shaders/o2n_variants.py): o2nGlobalLoad2/3/4 as before ce2cf37fe60d815e.
+        source = '''#version 460
+layout(local_size_x = 32) in;
+layout(binding = 0, std430) buffer Out { uint o[]; };
+layout(binding = 1, std430) readonly buffer In { uvec2 a[]; };
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    uvec4 v = o2nGlobalLoad4(a[i]); uvec2 w = o2nGlobalLoad2(a[i + 1u]);
+    o[i] = v.x ^ v.y ^ v.z ^ v.w ^ w.x ^ w.y;
+}
+'''
+        env = os.environ.pop('O2N_UAM_RAW_SCALAR', None)
+        try:
+            _, wide = self.compile(source)
+            os.environ['O2N_UAM_RAW_SCALAR'] = '1'
+            _, narrow = self.compile(source)
+        finally:
+            os.environ.pop('O2N_UAM_RAW_SCALAR', None)
+            if env is not None:
+                os.environ['O2N_UAM_RAW_SCALAR'] = env
+        # Four of the 32-bit loads are the two uvec2 addresses from the storage buffer.
+        self.assertEqual(sorted(decode_gm107_ldg(wide)), ['128.E'] + ['32.E'] * 4 + ['64.E'])
+        self.assertEqual(decode_gm107_ldg(narrow), ['32.E'] * 10)
+
     def test_split_raw_vector_load_keeps_its_address(self):
         # A channel the backend finds dead (v.y & 0u: GLSL keeps it, nv50_ir's
         # AlgebraicOpt drops it) makes DeadCodeElim::checkSplitLoad split the

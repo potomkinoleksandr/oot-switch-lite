@@ -79,7 +79,9 @@
 #include "o2n/gmem_cache.h"
 #include "o2n/barrierl2.h"
 #include "o2n/flowhalf.h"
+#include "o2n/mapkeep.h"
 #include "o2n/foglight.h"
+#include "o2n/wind.h"
 #include "o2n/foggrid.h"
 #include "o2n/queuetimes.h"
 
@@ -25863,6 +25865,150 @@ static void flow_window_log(uint64_t n)
     g_flow.rounds = g_flow.left = 0;
 }
 
+/* --- maps copied instead of made (gpu_flow_keep, gpu_mist_keep, gpu_ripple_steps) ----
+ *
+ * o2n/mapkeep.h says which dispatches and when. Both maps' first dispatch
+ * samples the newest map in texture slot 1 and has the maps' constants in
+ * uniform buffer 0; their last one writes the pair's other texture through
+ * image slot 2. The game's barriers and events between them stay. The mist's
+ * map is only copied while gpu_skip leaves out the draws that show it: they
+ * read a second pair, which only the last dispatch makes. Service thread. */
+static O2nKeep g_keep[O2N_KEEP_MAPS];
+static O2nRipple g_ripple;
+static uint64_t g_keep_lost;
+
+void o2n_nvn_set_map_keep(uint32_t flow, uint32_t mist, uint32_t ripples)
+{
+    g_keep[O2N_KEEP_FLOW].every = flow;
+    g_keep[O2N_KEEP_MIST].every = mist;
+    g_ripple.limit = ripples;
+}
+
+/* The texture a handle names, if it is one of the maps' kind. */
+static O2nKeepTex keep_tex(bool image, uint64_t handle)
+{
+    const uint32_t id = (uint32_t)(handle & 0xFFFFFu);
+    const NvnRegEntry *e = !handle ? NULL : image ? nvn_reg_find_image(id) : nvn_reg_find(false, id);
+    const uint32_t slot = e ? e->slot : 0;
+    const NvnTexHost *t = slot ? nvn_tex_host(slot) : NULL;
+    if (!t || !t->ok || t->buffer || t->fini || t->cut || t->samples > 1 ||
+        t->target == NVN_TARGET_3D || t->width != O2N_KEEP_CELLS || t->height != O2N_KEEP_CELLS) {
+        return (O2nKeepTex){0, 0};
+    }
+    return (O2nKeepTex){slot, t->gen};
+}
+
+static bool keep_copy(NvnQueueHost *q, const O2nKeep *k, O2nKeepTex from, O2nKeepTex to)
+{
+    const NvnTexHost *s = nvn_tex_host(from.slot), *d = nvn_tex_host(to.slot);
+    if (!s || !d || !s->ok || !d->ok || s->fini || d->fini || s->gen != from.gen ||
+        d->gen != to.gen || s == d || s->format != d->format) {
+        return false;
+    }
+    DkImageView sv, dv;
+    dkImageViewDefaults(&sv, &s->img);
+    dkImageViewDefaults(&dv, &d->img);
+    O2nKeepRect r[3];
+    const uint32_t n = o2n_keep_rects(O2N_KEEP_CELLS, k->dx, k->dy, r);
+    fp_note(q, true);
+    dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
+    ce_sync(q, true);
+    for (uint32_t i = 0; i < n; i++) {
+        const DkImageRect sr = {r[i].sx, r[i].sy, 0, r[i].w, r[i].h, 1};
+        const DkImageRect dr = {r[i].dx, r[i].dy, 0, r[i].w, r[i].h, 1};
+        dkCmdBufCopyImage(q->cb, &sv, &sr, &dv, &dr, 0);
+    }
+    ce_sync(q, false);
+    shader_inval(q->cb, DkBarrier_Full, DkInvalidateFlags_Image | DkInvalidateFlags_L2Cache);
+    return true;
+}
+
+/* Whether the game shows the low mist: its two draws are not both left out. */
+static bool keep_mist_shown(void)
+{
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < g_skip_n; i++) {
+        n += g_skip_keys[i] == 0x066f5daf12e43c71ull || g_skip_keys[i] == 0x3500af98dd8372cbull;
+    }
+    return n < 2;
+}
+
+/* Whether the dispatch of shader key is left out; ns: the compute stage. */
+static bool keep_dispatch(NvnQueueHost *q, const NvnReplayState *rs, uint64_t key)
+{
+    const uint32_t qi = (uint32_t)(q - g_nvn.queues);
+    if (o2n_ripple_skip(&g_ripple, key, qi)) {
+        return true;
+    }
+    uint32_t map;
+    const uint32_t step = o2n_keep_step(key, &map);
+    if (step == O2N_KEEP_NONE) {
+        return false;
+    }
+    O2nKeep *k = &g_keep[map];
+    if (step == O2N_KEEP_MID) {
+        return o2n_keep_rest(k, qi);
+    }
+    uint32_t ns = 0;
+    while (ns < NVN_STAGES && k_dk_stage[ns] != DkStage_Compute) {
+        ns++;
+    }
+    if (ns >= NVN_STAGES) {
+        return false;
+    }
+    if (step == O2N_KEEP_FIRST) {
+        uint32_t w[O2N_KEEP_WORDS] = {0};
+        int32_t dx = 0, dy = 0;
+        const volatile uint32_t *p =
+            rs->ubo[ns][0][1] >= sizeof(w)
+                ? (const volatile uint32_t *)(uintptr_t)o2n_nvn_gpu_to_cpu_any(rs->ubo[ns][0][0],
+                                                                               sizeof(w))
+                : NULL;
+        for (uint32_t i = 0; p && i < O2N_KEEP_WORDS; i++) {
+            w[i] = p[i];
+        }
+        const bool move = p && o2n_keep_move(w, &dx, &dy) &&
+                          (map != O2N_KEEP_MIST || !keep_mist_shown());
+        /* The velocity's round comes first in a frame: whether it ran. */
+        const bool busy = map == O2N_KEEP_MIST && g_keep[O2N_KEEP_FLOW].every > 1u &&
+                          !g_keep[O2N_KEEP_FLOW].skip;
+        return o2n_keep_first(k, keep_tex(false, rs->tex[ns][1]), qi, move, dx, dy, busy);
+    }
+    O2nKeepTex from, to;
+    if (!o2n_keep_last(k, keep_tex(true, rs->img[ns][2]), qi, &from, &to)) {
+        return false;
+    }
+    if (!keep_copy(q, k, from, to)) {
+        g_keep_lost++;
+        o2n_keep_lost(k);
+    }
+    return true;
+}
+
+static void keep_window_log(uint64_t n)
+{
+    static const char *const k_what[O2N_KEEP_MAPS] = {"the air's velocity (gpu_flow_keep)",
+                                                      "the low mist (gpu_mist_keep)"};
+    for (uint32_t i = 0; i < O2N_KEEP_MAPS; i++) {
+        O2nKeep *k = &g_keep[i];
+        if (k->every > 1u) {
+            O2N_INFO("frame pacing: %s: due %lu times in %lu frames, copied instead %lu times (%lu "
+                     "with its origin moved), not sure of the pair %lu times; copies that failed "
+                     "%lu",
+                     k_what[i], (unsigned long)k->rounds, (unsigned long)n, (unsigned long)k->left,
+                     (unsigned long)k->moved, (unsigned long)k->unsure, (unsigned long)g_keep_lost);
+        }
+        k->rounds = k->left = k->moved = k->unsure = 0;
+    }
+    if (g_ripple.rounds) {
+        O2N_INFO("frame pacing: ripples: %lu steps in %lu rounds, %lu left out (gpu_ripple_steps "
+                 "%u, 0 all), %lu rounds with an odd number left out",
+                 (unsigned long)g_ripple.steps, (unsigned long)g_ripple.rounds,
+                 (unsigned long)g_ripple.left, g_ripple.limit, (unsigned long)g_ripple.uneven);
+    }
+    g_ripple.rounds = g_ripple.steps = g_ripple.left = g_ripple.uneven = 0;
+}
+
 /* --- the fog's light step in every other frame (gpu_fog_light_half) -----------------
  *
  * WhiteCoreWebUI's (ae7090a). o2n/foglight.h says which dispatches and when. The light grids
@@ -25886,6 +26032,121 @@ static void fog_light_window_log(uint64_t n)
              "%lu times (gpu_fog_light_half)",
              (unsigned long)g_fog_light.due, (unsigned long)n, (unsigned long)g_fog_light.left);
     g_fog_light.due = g_fog_light.left = 0;
+}
+
+/* gpu_wind (o2n/wind.h): at each bind of the scene's uniform buffer, the
+   wind's strength in it down to the setting's, on the CPU as gpu_fog_grid
+   does. The game writes the buffer anew for each frame, so its own strength is
+   back in the next frame when the setting goes. */
+#define WIND_SEEN 16u
+static bool g_wind_set;
+static uint32_t g_wind = O2N_WIND_GAME;
+static struct {
+    uint64_t addr[WIND_SEEN]; /* the buffers looked at since present `at` */
+    uint32_t n;
+    uint64_t at;
+    uint64_t clocked;           /* the present whose buffer fed the clock, + 1 */
+    O2nWindClock clock;
+    float low, high, last[8], spring[2];
+    uint64_t good, other, capped, again; /* since the last summary */
+} g_wind_st = {.low = 1e9f};
+
+void o2n_nvn_set_wind(bool set, uint32_t percent)
+{
+    g_wind_set = set;
+    g_wind = percent;
+}
+
+static void wind_buffer(uint64_t addr, uint64_t size, bool dispatch)
+{
+    if (size != O2N_WIND_SIZE) {
+        return;
+    }
+    if (g_wind_st.at != g_presents_seen) {
+        g_wind_st.at = g_presents_seen;
+        g_wind_st.n = 0;
+    }
+    bool seen = false;
+    for (uint32_t i = 0; i < g_wind_st.n && !seen; i++) {
+        seen = g_wind_st.addr[i] == addr;
+    }
+    if (seen && !dispatch) {
+        return;
+    }
+    if (!seen && g_wind_st.n < WIND_SEEN) {
+        g_wind_st.addr[g_wind_st.n++] = addr;
+    }
+    volatile float *p =
+        (volatile float *)(uintptr_t)o2n_nvn_gpu_to_cpu_any(addr + O2N_WIND_AT, 64);
+    if (!p || ((uintptr_t)p & 15u)) {
+        g_wind_st.other++;
+        return;
+    }
+    float v[8];
+    for (uint32_t i = 0; i < 8; i++) {
+        v[i] = p[i];
+    }
+    if (!o2n_wind_is(v)) {
+        g_wind_st.other++;
+        return;
+    }
+    g_wind_st.good += !seen;
+    const float s = o2n_wind_cap(v[0], g_wind);
+    if (!seen && (g_wind >= O2N_WIND_GAME || v[0] != (float)g_wind / 100.0f)) { /* the game's */
+        g_wind_st.low = v[0] < g_wind_st.low ? v[0] : g_wind_st.low;
+        g_wind_st.high = v[0] > g_wind_st.high ? v[0] : g_wind_st.high;
+        memcpy(g_wind_st.last, v, sizeof(v));
+        g_wind_st.spring[0] = p[14]; /* vector 10 z, w: the pushed plants' spring */
+        g_wind_st.spring[1] = p[15];
+    }
+    if (g_wind_st.clocked != g_presents_seen + 1u) {
+        g_wind_st.clocked = g_presents_seen + 1u;
+        o2n_wind_clock(&g_wind_st.clock, v[1], armTicksToNs(armGetSystemTick()));
+    }
+    if (s != v[0]) {
+        p[0] = s;
+        armDCacheFlush((void *)(uintptr_t)p, 16); /* if the pool is CPU-cached */
+        g_wind_st.capped++;
+        g_wind_st.again += seen; /* the game wrote it after its bind was replayed */
+    }
+}
+
+/* Before a dispatch: the leaves are placed by compute shaders, with the buffer
+   in their slot 0. */
+static void wind_dispatch(const NvnQueueHost *q)
+{
+    for (uint32_t s = 0; s < NVN_STAGES; s++) {
+        if (k_dk_stage[s] == DkStage_Compute) {
+            wind_buffer(q->rs.ubo[s][0][0], q->rs.ubo[s][0][1], true);
+        }
+    }
+}
+
+static void wind_window_log(void)
+{
+    if (!g_wind_set) {
+        return;
+    }
+    const O2nWindClock *k = &g_wind_st.clock;
+    const double u = k->seconds > 0 ? k->units / k->seconds : 0;
+    const float *v = g_wind_st.last;
+    O2N_INFO("frame pacing: wind: at most %u %% (gpu_wind); %lu buffers with it, %lu capped "
+             "(%lu again at a dispatch), %lu others",
+             g_wind, (unsigned long)g_wind_st.good, (unsigned long)g_wind_st.capped,
+             (unsigned long)g_wind_st.again, (unsigned long)g_wind_st.other);
+    if (g_wind_st.high >= g_wind_st.low) {
+        O2N_INFO("frame pacing: wind: the game's strength %d to %d/1000, gusts %d %d/1000, spring "
+                 "%d %d/1000; the clock at %d/1000 runs %d/1000000 a second: flutter %d/100, sway "
+                 "%d/100 turns a second",
+                 (int)(g_wind_st.low * 1000), (int)(g_wind_st.high * 1000), (int)(v[2] * 1000),
+                 (int)(v[3] * 1000), (int)(g_wind_st.spring[0] * 1000),
+                 (int)(g_wind_st.spring[1] * 1000), (int)(v[1] * 1000), (int)(u * 1e6),
+                 (int)(u * 200 * 100), (int)(u * 63 * 100));
+    }
+    g_wind_st.low = 1e9f;
+    g_wind_st.high = 0;
+    g_wind_st.good = g_wind_st.capped = g_wind_st.again = g_wind_st.other = 0;
+    g_wind_st.clock.units = g_wind_st.clock.seconds = 0;
 }
 
 static void event_op(NvnQueueHost *q, const RecEvent *r)
@@ -28119,6 +28380,9 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
             if (g_fog_percent && op == OP_UBO) {
                 fog_bind(r);
             }
+            if (g_wind_set && op == OP_UBO) {
+                wind_buffer(r->addr, r->size, false);
+            }
         }
         break;
     }
@@ -28534,12 +28798,18 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
             skip_log_dispatch(q, cs, r->words);
             break;
         }
+        if (cs && keep_dispatch(q, rs, cs->key)) {
+            break;
+        }
         if (g_flow_half && cs &&
             o2n_flow_skip(&g_flow, cs->key, (uint32_t)(q - g_nvn.queues), g_presents_seen)) {
             break;
         }
         if (g_fog_light_half && cs && o2n_fog_light_skip(&g_fog_light, cs->key, g_presents_seen)) {
             break;
+        }
+        if (g_wind_set) {
+            wind_dispatch(q);
         }
         if (g_fog_percent && cs) {
             fog_fill(q, cs);
@@ -28966,6 +29236,9 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
         }
         if (g_fog_light_half && cs && o2n_fog_light_skip(&g_fog_light, cs->key, g_presents_seen)) {
             break;
+        }
+        if (g_wind_set) {
+            wind_dispatch(q);
         }
         compute_wait(q, CW_DISPATCH);
         if (g_pass_on && cs) {
@@ -33942,7 +34215,9 @@ static void fp_pass_log(uint64_t n)
     bw_window_log(n);
     fog_window_log(n);
     flow_window_log(n);
+    keep_window_log(n);
     fog_light_window_log(n);
+    wind_window_log();
     lc_window_log(n);
     O2N_INFO("frame pacing: the runtime's shader cache invalidations %lu.%lu a frame, %lu.%lu of "
              "them without the instruction cache (gpu_data_invalidate %s, now %s)",

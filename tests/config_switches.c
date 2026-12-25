@@ -60,6 +60,7 @@ int main(int argc, char **argv)
     CHECK(!gi->game_handheld && !gi->game_mode_bad_line);
     CHECK(!gi->fog_grid && !gi->fog_grid_alternate && !gi->queue_times && !gi->flow_half && !gi->queue_bad_line);
     CHECK(!gi->fog_light_half);
+    CHECK(!gi->wind_set && gi->wind == 100);
     CHECK(!gi->draw_timing && !gi->draw_timing_bad_line);
     CHECK(!gi->light_cap && !gi->light_cap_alternate && !gi->light_cap_bad_line);
     CHECK(gi->bind_cache == O2N_BIND_CACHE_OFF && !gi->bind_cache_bad_line);
@@ -443,6 +444,96 @@ int main(int argc, char **argv)
     CHECK(gi->fog_grid == 60 && !gi->fog_grid_alternate && gi->queue_bad_line == 2);
     CHECK(!gi->queue_times);
     free(gi);
+    gi = load(dir, "option = wind:game on Game\noption = wind:calm off Calm\n"
+                   "option = wind:still off Still\n"
+                   "gpu_wind = @wind:calm 30\ngpu_wind = @wind:still 0\n");
+    CHECK(gi->wind_set && gi->wind == 100 && !gi->queue_bad_line);
+    {
+        static const struct {
+            const char *on;
+            uint32_t wind;
+        } k_w[] = {{"wind:game", 100}, {"wind:calm", 30}, {"wind:still", 0}};
+        for (uint32_t i = 0; i < 3; i++) {
+            O2nConfig *wc = calloc(1, sizeof(*wc));
+            O2nLightSwitches ls;
+            o2n_config_defaults(wc);
+            o2n_config_set_option(wc, "wind:game", i == 0);
+            o2n_config_set_option(wc, "wind:calm", i == 1);
+            o2n_config_set_option(wc, "wind:still", i == 2);
+            o2n_light_switches(gi, wc, &ls);
+            CHECK(ls.wind == k_w[i].wind);
+            CHECK(o2n_option_live(gi, i));
+            free(wc);
+        }
+    }
+    free(gi);
+    {
+        static const char *const k_bad[] = {"101", "-1", "30%", "", "1000", "@none 30", "@wind:calm"};
+        for (uint32_t i = 0; i < 7; i++) {
+            char t[120];
+            snprintf(t, sizeof(t), "option = wind:calm off Calm\ngpu_wind = %s\n", k_bad[i]);
+            gi = load(dir, t);
+            CHECK(!gi->wind_set && gi->wind == 100 && gi->queue_bad_line == 2);
+            free(gi);
+        }
+    }
+    /* memory_pack_rest: a plain line, and an option's in its place while on. */
+    gi = load(dir, "option = memrest:on on A\noption = memrest:off off B\nmemory_pack_rest = 0\n"
+                   "memory_pack_rest = @memrest:on 128\n");
+    {
+        CHECK(!gi->memory_warp_bad_line && gi->memory_pack_rest_mib == 0);
+        static O2nConfig rc;
+        o2n_config_defaults(&rc);
+        O2nLightSwitches ls;
+        o2n_light_switches(gi, &rc, &ls);
+        CHECK(ls.pack_rest_mib == 128);
+        CHECK(o2n_option_live(gi, 0) && o2n_option_live(gi, 1));
+        o2n_config_set_option(&rc, "memrest:on", false);
+        o2n_config_set_option(&rc, "memrest:off", true);
+        o2n_light_switches(gi, &rc, &ls);
+        CHECK(ls.pack_rest_mib == 0);
+    }
+    free(gi);
+    {
+        static const char *const k_no[] = {"memory_pack_rest = 95\n", "memory_pack_rest = 513\n",
+                                           "memory_pack_rest = on\n", "memory_pack_rest = @no 128\n"};
+        for (uint32_t i = 0; i < 4; i++) {
+            gi = load(dir, k_no[i]);
+            CHECK(gi->memory_warp_bad_line == 1);
+            free(gi);
+        }
+    }
+    /* The maps copied instead of made: plain lines, and an option's in their
+       place while it is on. */
+    gi = load(dir, "option = m:all off A\noption = m:q on B\ngpu_flow_keep = half\n"
+                   "gpu_flow_keep = @m:all off\ngpu_flow_keep = @m:q quarter\n"
+                   "gpu_mist_keep = @m:q half\ngpu_ripple_steps = 5\ngpu_ripple_steps = @m:q 3\n"
+                   "gpu_ripple_steps = @m:all all\n");
+    {
+        CHECK(!gi->queue_bad_line && gi->flow_keep == 1 && gi->mist_keep == 0 &&
+              gi->ripple_steps == 5);
+        static O2nConfig kc;
+        o2n_config_defaults(&kc);
+        O2nLightSwitches ls;
+        o2n_light_switches(gi, &kc, &ls);
+        CHECK(ls.flow_keep == 2 && ls.mist_keep == 1 && ls.ripple_steps == 3);
+        CHECK(o2n_option_live(gi, 0) && o2n_option_live(gi, 1));
+        o2n_config_set_option(&kc, "m:all", true);
+        o2n_config_set_option(&kc, "m:q", false);
+        o2n_light_switches(gi, &kc, &ls);
+        CHECK(ls.flow_keep == 0 && ls.mist_keep == 0 && ls.ripple_steps == 0);
+    }
+    free(gi);
+    {
+        static const char *const k_no[] = {"gpu_flow_keep = on\n", "gpu_mist_keep = 2\n",
+                                           "gpu_ripple_steps = 0\n", "gpu_ripple_steps = 64\n",
+                                           "gpu_ripple_steps = @none 3\n"};
+        for (uint32_t i = 0; i < 5; i++) {
+            gi = load(dir, k_no[i]);
+            CHECK(gi->queue_bad_line == 1);
+            free(gi);
+        }
+    }
     gi = load(dir, "gpu_fog_light_half = on\n");
     CHECK(gi->fog_light_half == 1 && !gi->queue_bad_line);
     free(gi);
@@ -667,6 +758,59 @@ int main(int argc, char **argv)
     free(gi);
     gi = load(dir, "gpu_barrier_l2 = on c109d8aafce9a7f3\n");
     CHECK(gi->barrier_l2 == O2N_BARRIER_L2_OFF && gi->barrier_l2_bad_line == 1);
+    free(gi);
+
+    /* The "@<option> " lines of gpu_barrier_l2, gpu_l2_wait and
+       gpu_fog_light_half: only with the option on, in place of the plain
+       line, and never into the plain values. */
+    {
+        static const char k_rows[] = "option = l2:full on Full\n"
+                                     "option = l2:light off Light\n"
+                                     "option = l2:off off Off\n"
+                                     "option = foglight:game on Every frame\n"
+                                     "option = foglight:half off Every other frame\n"
+                                     "gpu_barrier_l2 = @l2:full on\n"
+                                     "gpu_l2_wait = @l2:full lists\n"
+                                     "gpu_barrier_l2 = @l2:light compute c109d8aafce9a7f3\n"
+                                     "gpu_fog_light_half = @foglight:half on\n";
+        static const struct {
+            const char *l2, *fog;
+            uint32_t mode, nkeys, wait, half;
+        } k_want[] = {
+            {NULL, NULL, O2N_BARRIER_L2_ON, 0, 3, 0},
+            {"l2:light", NULL, O2N_BARRIER_L2_COMPUTE, 1, 0, 0},
+            {"l2:off", "foglight:half", O2N_BARRIER_L2_OFF, 0, 0, 1},
+            {"l2:full", "foglight:half", O2N_BARRIER_L2_ON, 0, 3, 1},
+        };
+        gi = load(dir, k_rows);
+        CHECK(!gi->barrier_l2_bad_line && !gi->l2_wait_bad_line && !gi->queue_bad_line);
+        CHECK(gi->barrier_l2 == O2N_BARRIER_L2_OFF && !gi->l2_wait && !gi->fog_light_half);
+        CHECK(gi->barrier_l2_opts == 2);
+        CHECK(!o2n_option_live(gi, 1)); /* at the next start */
+        CHECK(o2n_option_live(gi, 4));
+        for (uint32_t i = 0; i < sizeof(k_want) / sizeof(k_want[0]); i++) {
+            O2nConfig *cfg = calloc(1, sizeof(*cfg));
+            const char *pick[2] = {k_want[i].l2, k_want[i].fog};
+            for (uint32_t j = 0; j < 2; j++) {
+                if (pick[j]) {
+                    strcpy(cfg->option_name[cfg->option_count], pick[j]);
+                    cfg->option_on[cfg->option_count++] = true;
+                }
+            }
+            O2nLightSwitches ls;
+            o2n_light_switches(gi, cfg, &ls);
+            CHECK(ls.barrier_l2 == k_want[i].mode && ls.nkeys == k_want[i].nkeys);
+            CHECK(ls.l2_wait == k_want[i].wait && ls.fog_light_half == k_want[i].half);
+            CHECK(!ls.nkeys || ls.keys[0] == 0xc109d8aafce9a7f3ull);
+            free(cfg);
+        }
+        free(gi);
+    }
+    gi = load(dir, "gpu_barrier_l2 = @none on\n"
+                   "gpu_l2_wait = @none lists\n"
+                   "gpu_fog_light_half = @none on\n");
+    CHECK(gi->barrier_l2_bad_line == 1 && gi->l2_wait_bad_line == 2 && gi->queue_bad_line == 3);
+    CHECK(!gi->barrier_l2_opts);
     free(gi);
 
     if (g_fail) {

@@ -432,9 +432,18 @@ void o2n_nvn_set_queue_times(bool on);
 /* gpu_flow_half (o2n/config.h): the mist's velocity in one frame of `every`,
    0 in all. Boot, before the game. */
 void o2n_nvn_set_flow_half(uint32_t every);
+/* gpu_flow_keep, gpu_mist_keep and gpu_ripple_steps (o2n/config.h): the maps
+   made in one frame of `flow` and `mist` (0 or 1: all) and copied in the
+   others, and the most ripple steps a frame (0: all). At boot, then live from
+   the service thread. */
+void o2n_nvn_set_map_keep(uint32_t flow, uint32_t mist, uint32_t ripples);
 /* gpu_fog_light_half (o2n/config.h): the fog's light step in one frame of
    `every`, 0 in all. Boot, before the game. */
 void o2n_nvn_set_fog_light_half(uint32_t every);
+/* gpu_wind (o2n/config.h): the plants' strongest wind in percent; set: the
+   game's folder has a gpu_wind line (the log then tells the wind's clock). At
+   boot, then live from the service thread. */
+void o2n_nvn_set_wind(bool set, uint32_t percent);
 /* gpu_mesh_cond (o2n/config.h). Boot, before the game. */
 void o2n_nvn_set_mesh_cond(bool on);
 void o2n_nvn_set_mesh_indexed(bool on);

@@ -24,6 +24,13 @@ options:
   --fast          compile VS/PS/CS with uam --o2n-fast and o2n_mesh.pure_flush
                   (falls back to plain uam per shader if --o2n-fast fails)
   --flat-raw      rewrite LoadMultiRaw* helpers in VS/PS/CS with o2n_mesh.flat_raw
+  --one-probe     vertex shaders with the light grid's eight-probe lookup read
+                  the probe of the largest weight only (o2n_rawflat.probe_text,
+                  after --flat-raw and --fast; one it refuses stays as it is)
+  --hoist         also compile every shader with values worked out as soon as
+                  their operands are known (o2n_hoist.py, the same results bit
+                  for bit), and keep that module when it spills less, or as
+                  much with fewer registers (o2n_variants.py)
   --no-profile    build without a profile (a test build): no replacements,
                   no host answers or image lines of a profile
   --keys FILE     only these keys (the first word of each line: a key list,
@@ -105,6 +112,12 @@ uninitialised memory), so this is only a safeguard. UAM_RA_RETRIES is 16 unless 
 (more spill rounds before uam gives up; it changes nothing for shaders
 that need 3 or fewer).
 
+Raw loads: a shader whose module spills and whose source has wide raw loads
+(o2nGlobalLoad2/3/4, which uam makes 64- or 128-bit loads) is compiled again
+with them one word at a time (uam's O2N_UAM_RAW_SCALAR), and that module is
+kept when it spills less, or as much with fewer registers (o2n_variants.py;
+with --hoist the hoisted text gets the same). The form kept is in results.tsv.
+
 Retries, each reported in results.tsv:
   - textureSize on a texture the translator took as 2D: uam rejects the
     swizzle when the texture is really 3D (TXQ has no type); translated again
@@ -144,7 +157,9 @@ file it names is in the profile folder:
                    more scratch memory per warp than 0xe000
   maxregs          a '<key> <n>' list, as --maxregs (whose caps come after
                    it, so they win)
-  shaders          optional switches for regular VS/PS/CS shaders: fast flat-raw
+  shaders          optional switches for the regular shaders: fast flat-raw
+                   one-probe (VS/PS/CS, one-probe VS only) and hoist (every
+                   stage), as the options of those names
   mesh             'off', or the switches of o2n_meshbuild.py without their
                    dashes: indexed-vs direct-out direct-task fast flat-raw
                    light-step hoist (the runtime's gpu_mesh_* switches name
@@ -155,7 +170,8 @@ file it names is in the profile folder:
 
 Task and mesh shaders (stages ts and ms of the extraction) are built too,
 unless mesh = off: their translator jobs (o2n_mesh.py) in <work dir>/mesh/in,
-their GLSL in mesh/glsl, and o2n_meshbuild.py's modules in mesh/out, which
+their GLSL in mesh/glsl, and o2n_meshbuild.py's modules in mesh/out (its
+lines, with the forms o2n_variants.py kept, in mesh/build.log), which
 go into the pack ahead of the other shaders. With --keys, only the listed
 ones. A rerun with the same tools, settings, lists and shaders keeps
 mesh/out. 'fast' needs a uam with --o2n-fast: with one that lacks it, the
@@ -575,6 +591,8 @@ class Opts:
         self.second = False
         self.fast = False
         self.flat_raw = False
+        self.one_probe = False
+        self.hoist = False
         self.label = ""  # in the progress lines: "second version: " for that build
         self.maxregs = {}
         self.j = default_jobs()
@@ -596,6 +614,10 @@ class Opts:
                 self.fast = True
             elif a == "--flat-raw":
                 self.flat_raw = True
+            elif a == "--one-probe":
+                self.one_probe = True
+            elif a == "--hoist":
+                self.hoist = True
             elif a in ("--keys", "--images", "--pack", "--part-mib", "-j", "--timeout",
                        "--mem-gib", "--uam", "--xlate", "--host", "--maxregs", "--profile"):
                 v = next(it, None)
@@ -645,6 +667,10 @@ class Opts:
                 self.fast = True
             if "flat-raw" in sw:
                 self.flat_raw = True
+            if "one-probe" in sw:
+                self.one_probe = True
+            if "hoist" in sw:
+                self.hoist = True
         if "maxregs" in self.build:  # the profile's caps, then --maxregs's over them
             self.maxregs = dict(read_maxregs(self.build["maxregs"]), **self.maxregs)
         prof_host, self.profile_images = (profile_shader_lines(self.profile) if self.profile
@@ -695,8 +721,9 @@ def profile_host(path):
 
 
 BUILD_INI = "shaders.ini"  # a profile's own build settings (the docstring's "The profile's shaders.ini")
-SHADER_SWITCHES = ("fast", "flat-raw")
+SHADER_SWITCHES = ("fast", "flat-raw", "one-probe", "hoist")
 FAST_STAGES = ("vs", "ps", "cs")
+VARIANT_FORMS = ("scalar", "hoist", "hoist scalar")  # o2n_variants.compile_best's forms but plain
 MESH_SWITCHES = ("indexed-vs", "direct-out", "direct-task", "fast", "flat-raw", "light-step", "hoist")
 MESH_LISTS = {"mesh_skip_hidden": "--skip-hidden=", "mesh_one_probe": "--one-probe=",
               "mesh_maxregs": "--maxregs="}
@@ -1483,15 +1510,28 @@ class Compiler:
             print("o2n_shbuild: this uam has no --o2n-fast: regular shaders are built without "
                   "'fast', slower but right", flush=True)
             self.fast = False
+        self.one_probe = bool(getattr(opts, "one_probe", False))
+        self.hoist = bool(getattr(opts, "hoist", False))
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import o2n_variants as ov
+        self._ov = ov
+        # A change of the pass or of the choice compiles the shaders again (the memo's "hoist").
+        here = os.path.dirname(os.path.abspath(__file__))
+        self.hoist_stamp = file_hash([os.path.join(here, f) for f in ("o2n_hoist.py", "o2n_variants.py")]) \
+            if self.hoist else ""
         self._om = None
         if self.fast or self.flat_raw:
-            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
             import o2n_mesh as om
             self._om = om
+        self._rf = None
+        if self.one_probe:
+            import o2n_rawflat as rf
+            self._rf = rf
 
     def prepare_glsl(self, st, data):
-        """Apply flat_raw and/or pure_flush for VS/PS/CS when enabled."""
-        if st not in FAST_STAGES or not (self.fast or self.flat_raw):
+        """Apply flat_raw and/or pure_flush for VS/PS/CS, then one_probe for VS, when enabled."""
+        probe = self.one_probe and st == "vs"
+        if st not in FAST_STAGES or not (self.fast or self.flat_raw or probe):
             return data
         text = data.decode(errors="replace")
         om = self._om
@@ -1503,7 +1543,13 @@ class Compiler:
                     text = ft
         if self.fast:
             text, _ = om.pure_flush(text)
+        if probe:
+            text = self._rf.probe_text(text)[0] or text
         return text.encode()
+
+    def raw_vector(self, data):
+        """Whether the source given to uam has wide raw loads (o2n_variants.RAW_VECTOR)."""
+        return bool(self._ov.RAW_VECTOR.search(data.decode(errors="replace")))
 
     @contextlib.contextmanager
     def slot(self, src):
@@ -1515,12 +1561,15 @@ class Compiler:
         finally:
             self.budget.give(need)
 
-    def run(self, st, dst, src, cap=0, fast=False):
+    def run(self, st, dst, src, cap=0, fast=False, scalar=False):
         """(rc, text): rc < 0 for a signal (crash) or a timeout. cap: the
-        register limit (0: uam's own)."""
+        register limit (0: uam's own). scalar: raw loads one word at a
+        time (o2n_variants.RAW_SCALAR_ENV)."""
         env = self.env
         if cap:
             env = dict(env, O2N_UAM_MAXREG=str(cap))
+        if scalar:
+            env = dict(env, **{self._ov.RAW_SCALAR_ENV: "1"})
         cmd = self.prefix + [self.opts.uam, "-s", UAM_STAGE[st]] + (["--o2n-fast"] if fast else []) + [
             "-o", dst, src]
         try:
@@ -1552,13 +1601,18 @@ class Compiler:
         cap = self.opts.maxregs.get(key, 0)
         want_fast = self.fast and st in FAST_STAGES
         want_flat = self.flat_raw and st in FAST_STAGES
+        want_probe = self.one_probe and st == "vs"
         # A result that cannot be read, or a shader file left empty, is
         # compiled again: a machine that stopped before they reached the
         # disk (WSL shutting down) leaves such files.
         if m.get("glsl") == h and m.get("maxreg", 0) == cap and \
                 bool(m.get("fast", False)) == want_fast and \
                 bool(m.get("flat_raw", False)) == want_flat and \
-                "rc" in m and (m["rc"] != 0 or nonempty(dst)):
+                bool(m.get("one_probe", False)) == want_probe and \
+                m.get("hoist", "") == self.hoist_stamp and \
+                "rc" in m and (m["rc"] != 0 or nonempty(dst)) and \
+                (m["rc"] != 0 or bool(m.get("raw_scalar", False)) ==
+                 self.raw_vector(self.prepare_glsl(st, data))):
             same = m.get("uam") == self.uam_hash
             if same or self.changes.keeps(m, data, dst):
                 if not same:
@@ -1591,8 +1645,10 @@ class Compiler:
         use_flat = self.flat_raw and st in FAST_STAGES
         rc, err = self.run(st, dst, src, cap, fast=use_fast)
         note = ""
+        text, fast = data, use_fast  # what made the module
         if rc != 0 and use_fast:
             rc_plain, err_plain = self.run(st, dst, src, cap, fast=False)
+            fast = False
             if rc_plain == 0:
                 last = err.splitlines()[-1] if err.strip() else "no message"
                 rc, err, note = 0, "", "compiled without --o2n-fast (%s)" % last[:120]
@@ -1600,8 +1656,9 @@ class Compiler:
                 rc, err = rc_plain, err_plain
         if rc < 0:
             npsrc = os.path.join(self.opts.work, "tmp", key + ".np.glsl")
-            with open(npsrc, "w") as g:
-                g.write(PRECISE.sub("", data.decode(errors="replace")))
+            text, fast = PRECISE.sub("", data.decode(errors="replace")).encode(), False
+            with open(npsrc, "wb") as g:
+                g.write(text)
             try:
                 rc2, err2 = self.run(st, dst, npsrc, cap, fast=False)
             finally:
@@ -1613,8 +1670,17 @@ class Compiler:
                 err = err + "; without precise: " + err2[:300]
         if rc != 0 and os.path.exists(dst):
             os.unlink(dst)
+        form = self.cheapest(key, st, dst, text, cap, fast) if rc == 0 else "plain"
+        if form != "plain":
+            note = "; ".join(n for n in (note, form) if n)
         out = {"glsl": h, "uam": self.uam_hash, "rc": rc, "err": err[:2000],
                "secs": round(time.time() - t0, 2), "note": note}
+        if self.hoist:
+            out["hoist"] = self.hoist_stamp
+        if rc == 0 and self.raw_vector(data):
+            out["raw_scalar"] = True
+        if form != "plain":
+            out["form"] = form
         if self.uam_id:
             out["uam_id"] = self.uam_id
         if cap:
@@ -1623,10 +1689,52 @@ class Compiler:
             out["fast"] = True
         if use_flat:
             out["flat_raw"] = True
+        if self.one_probe and st == "vs":
+            out["one_probe"] = True
         with open(memo + ".tmp", "w") as f:
             json.dump(out, f)
         os.replace(memo + ".tmp", memo)
         return key, rc, out["err"], out["secs"], note
+
+
+    def cheapest(self, key, st, dst, text, cap, fast):
+        """Replaces the module at dst (compiled from text, bytes) by the
+        cheapest of its other forms (o2n_variants.compile_best): with raw
+        loads one word at a time when it spills and has wide ones, and with
+        --hoist the hoisted text. The form kept: "plain" for the module that
+        was there."""
+        ov = self._ov
+        if not (self.hoist or self.raw_vector(text)):
+            return "plain"
+        tmp = os.path.join(self.opts.work, "tmp")
+        first = text.decode(errors="replace")
+        n = [0]
+
+        def comp(t, scalar):
+            if t is first and not scalar:
+                with open(dst, "rb") as f:
+                    return f.read()
+            n[0] += 1
+            src, out = (os.path.join(tmp, "%s.v%d.%s" % (key, n[0], e)) for e in ("glsl", "dksh"))
+            with open(src, "w") as f:
+                f.write(t)
+            try:
+                rc, err = self.run(st, out, src, cap, fast=fast, scalar=scalar)
+                if rc != 0:
+                    raise ValueError(err)
+                with open(out, "rb") as f:
+                    return f.read()
+            finally:
+                for x in (src, out):
+                    with contextlib.suppress(OSError):
+                        os.unlink(x)
+
+        m, _t, facts = ov.compile_best(comp, first, ov.ohs.STAGE_FUNCTIONS if self.hoist else None)
+        if facts["form"] != "plain":
+            with open(dst + ".tmp", "wb") as f:
+                f.write(m)
+            os.replace(dst + ".tmp", dst)
+        return facts["form"]
 
 
 def compile_all(opts, comp, todo):
@@ -1956,7 +2064,8 @@ def mesh_build(opts):
              "host": file_hash([opts.host]) if opts.host else "",
              "lists": {n: file_hash([conf[n]]) for n in sorted(MESH_LISTS) if n in conf},
              "tools": file_hash([os.path.join(here, f) for f in (
-                 "o2n_mesh.py", "o2n_meshbuild.py", "o2n_hidden.py", "o2n_probe.py", "o2n_hoist.py")]),
+                 "o2n_mesh.py", "o2n_meshbuild.py", "o2n_hidden.py", "o2n_probe.py", "o2n_hoist.py",
+                 "o2n_variants.py")]),
              "shaders": h.hexdigest()}
     stamp_path = os.path.join(md, "stamp.json")
     if read_json(stamp_path) == stamp and os.path.isdir(os.path.join(out, "dksh")):
@@ -1993,6 +2102,8 @@ def mesh_build(opts):
     env.setdefault("UAM_RA_RETRIES", "16")
     r = subprocess.run([sys.executable, "-I", MESHBUILD, opts.uam, jp, gd, out] + args,
                        capture_output=True, text=True, env=env)
+    with open(os.path.join(md, "build.log"), "w") as f:  # o2n_meshbuild.py's lines: the forms kept
+        f.write(r.stdout + r.stderr)
     for line in r.stdout.splitlines():
         if line.startswith(("mesh and task shaders built", "FAIL")):
             print("o2n_shbuild: " + line, flush=True)
@@ -2101,6 +2212,7 @@ def main():
     stat = collections.defaultdict(collections.Counter)
     xclass, cclass = collections.Counter(), collections.Counter()
     no_precise = []
+    forms = collections.Counter()  # the forms o2n_variants.py kept, by name
     with open(os.path.join(opts.work, "results.tsv"), "w") as f, \
             open(os.path.join(opts.work, "failed.txt"), "w") as bad:
         f.write("key\tstage\tresult\tdetail\n")
@@ -2124,8 +2236,9 @@ def main():
                     if k in picked:
                         extra.append("second version: %s" % picked[k])
                     res, det = "ok", "; ".join(["uam %.1f s" % secs] + extra)
-                    if note:
+                    if "without 'precise'" in note:
                         no_precise.append(k)
+                    forms.update(n for n in note.split("; ") if n in VARIANT_FORMS)
                 else:
                     first = next((ln for ln in err.splitlines() if "rror" in ln), err[:200])
                     res, det = "uam_failed", first
@@ -2158,6 +2271,9 @@ def main():
     if no_precise:
         lines.append("compiled without 'precise' after a uam crash or timeout: %d (%s)" % (
             len(no_precise), " ".join(no_precise[:20])))
+    if forms:
+        lines.append("modules of another form, cheaper (o2n_variants.py): %s" % ", ".join(
+            "%s %d" % (n, forms[n]) for n in VARIANT_FORMS if forms[n]))
     if img_notes:
         lines.append("image formats:")
         lines += ["  " + n for n in img_notes]
